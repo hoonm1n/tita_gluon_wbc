@@ -63,13 +63,109 @@ inline bool exceeds_fall_tilt(const std::array<double, 4> & quaternion, double l
   return std::acos(std::clamp(-gravity[2], -1., 1.)) > limit_rad;
 }
 
+class HistoryObservation
+{
+public:
+  static constexpr int size = 299;
+
+  void reset()
+  {
+    tick_ = 0;
+    mode_ = dwell_ = neutral_ticks_ = 0;
+    recent_ = {};
+    unwrapped_ = {};
+    stop_error_ = {};
+  }
+
+  std::vector<float> build(const RobotState & s, const std::array<double, 3> & command,
+    const std::vector<float> & action, const Joints & q0, const Joints & dq0,
+    const Joints & positive_gain, const Joints & negative_gain, double gyro_bias)
+  {
+    if (action.size() != 8) throw std::runtime_error("history requires eight previous actions");
+    const auto gravity = projected_gravity(s.quat_wxyz);
+    auto & frame = frames_[tick_ % frames_.size()];
+    std::size_t offset = 0;
+    const auto append = [&](double value) {
+        if (!std::isfinite(value)) throw std::runtime_error("non-finite history observation");
+        frame[offset++] = static_cast<float>(std::clamp(value, -10., 10.));
+      };
+    for (double gyro : s.ang_vel) append(.25 * gyro);
+    for (double g : gravity) append(g);
+    for (const auto j : {0, 1, 2, 4, 5, 6}) append(s.joint_pos[j] - q0[j]);
+    for (std::size_t j = 0; j < 8; ++j) append(.05 * (s.joint_vel[j] - dq0[j]));
+    for (std::size_t j = 0; j < 8; ++j) {
+      append(action[j] / (action[j] >= 0.f ? positive_gain[j] : negative_gain[j]));
+    }
+    append(command[0] / 1.5);
+    append(command[2] / 3.);
+    append(s.pose_command[0] / .524);
+    append(s.pose_command[1] / .262);
+    append((s.pose_command[2] - .335) / .085);
+    const auto pitch = std::asin(std::clamp(gravity[0], -1., 1.));
+    const std::array<double, 2> wheel{
+      s.joint_pos[3] + s.joint_pos[1] + s.joint_pos[2] + pitch,
+      s.joint_pos[7] + s.joint_pos[5] + s.joint_pos[6] + pitch};
+    if (!std::isfinite(wheel[0]) || !std::isfinite(wheel[1])) {
+      throw std::runtime_error("non-finite wheel encoder angle");
+    }
+    const bool neutral = command[0] == 0. && command[2] == 0.;
+    if (tick_ == 0) {
+      frames_.fill(frame);
+      mode_ = neutral ? 2 : 0;
+    } else {
+      bool slow = tick_ >= 5 && std::abs(s.ang_vel[2]) < .15;
+      double travel = 0.;
+      for (std::size_t i = 0; i < wheel.size(); ++i) {
+        const double period = 2. * std::acos(-1.);
+        const double delta = std::remainder(wheel[i] - previous_[i], period);
+        unwrapped_[i] += delta;
+        slow = slow && std::abs(.0925 * (unwrapped_[i] - recent_[(tick_ + 1) % 6][i])) < .01;
+        travel += .5 * .0925 * delta;
+      }
+      recent_[tick_ % 6] = unwrapped_;
+      dwell_ = neutral && slow ? std::min(dwell_ + 1, 10) : 0;
+      neutral_ticks_ = neutral ? std::min(neutral_ticks_ + 1, 75) : 0;
+      if (neutral && mode_ == 2) {
+        const double yaw_rate = -(gravity[1] * s.ang_vel[1] + gravity[2] * s.ang_vel[2]) /
+          std::max(.01, 1. - gravity[0] * gravity[0]);
+        stop_error_[0] += travel;
+        stop_error_[1] += .02 * (yaw_rate - gyro_bias);
+      } else {
+        stop_error_ = {};
+        mode_ = neutral ? (dwell_ >= 10 || neutral_ticks_ >= 75 ? 2 : 1) : 0;
+      }
+    }
+    previous_ = wheel;
+    std::vector<float> observation;
+    observation.reserve(size);
+    for (const std::size_t lag : {20, 14, 9, 6, 4, 3, 2, 1, 0}) {
+      const auto & sample = frames_[(tick_ + frames_.size() - lag) % frames_.size()];
+      observation.insert(observation.end(), sample.begin(), sample.end());
+    }
+    for (double error : stop_error_) {
+      observation.push_back(static_cast<float>(std::clamp(std::asinh(error / .05), -10., 10.)));
+    }
+    ++tick_;
+    return observation;
+  }
+
+private:
+  std::array<std::array<float, 33>, 21> frames_{};
+  std::array<std::array<double, 2>, 6> recent_{};
+  std::array<double, 2> previous_{}, unwrapped_{}, stop_error_{};
+  std::size_t tick_{0};
+  int mode_{0}, dwell_{0}, neutral_ticks_{0};
+};
+
 class ObservationBuilder
 {
 public:
   ObservationBuilder(std::vector<ObsElement> layout, Joints default_pos, Joints default_vel,
-    WheelPositionConfig position = {}, HeadingConfig heading = {}, PoseCommandConfig pose = {})
+    WheelPositionConfig position = {}, HeadingConfig heading = {}, PoseCommandConfig pose = {},
+    bool history = false, Joints positive_gain = {}, Joints negative_gain = {})
   : layout_(std::move(layout)), default_pos_(default_pos), default_vel_(default_vel), position_(position),
-    heading_cfg_(heading), pose_cfg_(pose)
+    heading_cfg_(heading), pose_cfg_(pose), history_enabled_(history),
+    positive_gain_(positive_gain), negative_gain_(negative_gain)
   {
     heading_enabled_ = std::any_of(layout_.begin(), layout_.end(),
       [](const auto & e) {return e.kind == HeadingError;});
@@ -104,10 +200,18 @@ public:
       [](const auto & e) {return e.kind == PoseCommands;});
     if (pose_enabled_) pose_cfg_.validate();
     if (pose_enabled_ && support_enabled_) throw std::runtime_error("pose and support commands cannot be combined");
+    if (history_enabled_) {
+      for (const auto & gains : {positive_gain_, negative_gain_}) {
+        if (!std::all_of(gains.begin(), gains.end(), [](double x) {return std::isfinite(x) && x > 0.;})) {
+          throw std::runtime_error("invalid history action gains");
+        }
+      }
+    }
   }
 
   void reset()
   {
+    if (history_enabled_) history_.reset();
     position_initialized_ = false;
     position_latched_ = false;
     heading_hold_ = 0;
@@ -143,6 +247,10 @@ public:
           throw std::runtime_error("pose command outside trained range");
         }
       }
+    }
+    if (history_enabled_) {
+      return history_.build(s, command, last_action, default_pos_, default_vel_,
+        positive_gain_, negative_gain_, gyro_bias_);
     }
     const auto gravity = projected_gravity(s.quat_wxyz);
     const double position_error = position_enabled_ ? wheel_position_error(s, command) : 0.;
@@ -252,6 +360,9 @@ private:
   double heading_{0.}, gyro_bias_{0.};
   PoseCommandConfig pose_cfg_;
   bool pose_enabled_{false};
+  bool history_enabled_;
+  Joints positive_gain_, negative_gain_;
+  HistoryObservation history_;
 };
 
 // Map policy order to native order, then apply position/velocity PD.

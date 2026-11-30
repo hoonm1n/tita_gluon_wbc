@@ -1,0 +1,24 @@
+{
+  "experiment_id": "tita-history-phase2-v1",
+  "actor_sha256": "011c043642752e3e4adc51f8d401d9dbbce8a9d2d98948f813358fde6eb893a5",
+  "checkpoint": "mj_lab/logs/flash_sac/heading_baseline/model_85000",
+  "initial": "inputs/sim100",
+  "jobs": [
+    {
+      "id": "smoke42", "kind": "train", "native_worktree": true, "entry": "mj_lab/scripts/train.py",
+      "args": ["--task", "flat_history_estimator", "--headless", "--num_envs", "4096", "--steps", "100",
+               "--seed", "42", "--buffer_size", "1000000", "--min_buffer", "100000", "--batch_size", "2048",
+               "--video_interval", "0", "--save_every", "100", "--recovery-every", "100", "--log_every", "25",
+               "--logger", "wandb", "--wandb_mode", "offline", "--no-amp", "--no-compile"],
+      "seed": 42, "step": 100
+    },
+    {
+      "id": "phase2-42", "kind": "train", "native_worktree": true, "entry": "mj_lab/scripts/train.py",
+      "args": ["--task", "flat_history_estimator", "--headless", "--num_envs", "4096", "--steps", "200000",
+               "--seed", "42", "--buffer_size", "1000000", "--min_buffer", "100000", "--batch_size", "2048",
+               "--video_interval", "0", "--save_every", "5000", "--recovery-every", "25000", "--log_every", "250",
+               "--logger", "wandb", "--wandb_mode", "offline", "--no-amp", "--no-compile"],
+      "seed": 42, "step": 200000
+    }
+  ]
+}

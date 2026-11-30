@@ -355,6 +355,20 @@ def describe_checkpoint(path):
         if metadata.get('backend') == 'mjlab' and sha256(env_path) != metadata.get('playback_config_sha256'):
             raise ValueError('mjlab playback config hash mismatch')
         sources.append(path.parent / 'ddt.json')
+        if 'history' in env:
+            from .adapter import HISTORY_LAGS
+            history = env['history']
+            if (history != dict(schema='tita_history_v1', lag_ticks=list(HISTORY_LAGS),
+                                joint_order=NATIVE_JOINTS, rate_hz=50)
+                    or metadata.get('observation_schema') != history['schema']
+                    or metadata['agent'].get('actor_arch') not in (history['schema'], 'tita_history_estimator_v1')
+                    or cfg['control']['sim_timestep'] * cfg['control']['decimation'] != .02):
+                raise ValueError('Unsupported TITA history contract')
+            cfg['history_observation'] = {
+                **history, 'action_gain_positive': metadata['action_gain_positive'],
+                'action_gain_negative': metadata['action_gain_negative'],
+            }
+            cfg['policy']['obs_dim'] = 299
         if metadata['actor_obs_dim'] != cfg['policy']['obs_dim']:
             raise ValueError('Saved environment observation layout does not match FlashSAC actor')
     else:

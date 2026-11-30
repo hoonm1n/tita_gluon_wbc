@@ -8,6 +8,7 @@ its function/class names describe observations and actions, not Isaac imports.
 from dataclasses import fields, is_dataclass
 from enum import Enum
 from pathlib import Path
+import os
 import subprocess
 
 import cloudpickle
@@ -107,10 +108,14 @@ def playback_contract(cfg):
             or ("gait" in commands and commands["gait"]["step_in_place"]
                 and all(bounds == [0., 0.] for bounds in commands["base_velocity"]["ranges"].values()))):
         result["sim_reset_on_policy_entry"] = True
+    if getattr(cfg, "history_schema", None):
+        from .robots.tita.common.history_observation import HISTORY_LAGS
+        result["history"] = {"schema": cfg.history_schema, "lag_ticks": list(HISTORY_LAGS),
+                             "joint_order": list(JOINTS), "rate_hz": 50}
     return result
 
 
-def save_checkpoint(env, agent, cfg, output, task, step):
+def save_checkpoint(env, agent, cfg, output, task, step, *, recovery=None):
     path = Path(output) / f"model_{step}"
     agent.save(str(path))
     # Native terrain configs contain spec factory closures; standard pickle
@@ -120,11 +125,19 @@ def save_checkpoint(env, agent, cfg, output, task, step):
     meta = runtime.checkpoint_metadata(env, agent, task, step)
     meta.update(actor_sha256=runtime.sha256(path / "actor.pt"),
                 env_config_sha256=runtime.sha256(path / "env.pkl"))
+    if getattr(cfg, "history_schema", None):
+        meta["observation_schema"] = cfg.history_schema
+    if recovery is not None:
+        agent.save_replay_buffer(str(path))
+        torch.save(recovery, path / "recovery.pt")
+        meta["replay_saved"] = True
+        meta["recovery_sha256"] = runtime.sha256(path / "recovery.pt")
     for name, values in (("env.yaml", playback_contract(cfg)), ("mjlab_env.yaml", plain(cfg))):
         (path / name).write_text(yaml.safe_dump(values, sort_keys=False))
     runtime.write_json(path / "agent.json", {"agent": plain(agent.cfg)})
     meta.update(backend="mjlab", mjlab_commit=subprocess.check_output(
-        ["git", "-C", str(REPO_ROOT / "third_party/mjlab"), "rev-parse", "HEAD"], text=True).strip(),
+        ["git", "-C", os.environ.get("TITA_MJLAB_CHECKOUT", str(REPO_ROOT / "third_party/mjlab")),
+         "rev-parse", "HEAD"], text=True).strip(),
         playback_config_sha256=runtime.sha256(path / "env.yaml"))
     meta["training_source_sha256"] = {
         str(source.relative_to(REPO_ROOT)): runtime.sha256(source)

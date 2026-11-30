@@ -52,6 +52,8 @@ def main():
     with (path / "env.pkl").open("rb") as stream:
         cfg = pickle.load(stream)
     cfg.scene.num_envs = args.num_envs
+    if getattr(cfg, "history_schema", None):
+        cfg.scripted_fraction = 0.
     if args.pose_command is not None:
         if "base_pose" not in cfg.commands:
             parser.error("This checkpoint has no roll/pitch/height command")

@@ -29,12 +29,20 @@ class FlashSACActor(nn.Module):
         self.post_norm = UnitRMSNorm(hidden_dim)
         self.predictor = NormalTanhPolicy(hidden_dim=hidden_dim, action_dim=action_dim)
 
+    def inputs(self, observations: torch.Tensor) -> torch.Tensor:
+        return observations
+
+    def training_inputs(
+        self, observations: torch.Tensor, training: bool,
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+        return self.inputs(observations), {}
+
     def get_mean_and_std(
         self,
         observations: torch.Tensor,
         training: bool,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        x = observations
+        x = self.inputs(observations)
         x = self.embedder(x, training)
         for block in self.encoder:
             x = block(x, training)
@@ -47,13 +55,60 @@ class FlashSACActor(nn.Module):
         observations: torch.Tensor,
         training: bool,
     ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
-        x = observations
+        x, auxiliary = self.training_inputs(observations, training)
         x = self.embedder(x, training)
         for block in self.encoder:
             x = block(x, training)
         x = self.post_norm(x)
         actions, info = self.predictor(x, training)
+        info.update(auxiliary)
         return actions, info
+
+
+class FlashSACHistoryActor(FlashSACActor):
+    feature_dim = 163
+
+    def __init__(self, num_blocks, input_dim, hidden_dim, action_dim):
+        if input_dim != 299:
+            raise ValueError("tita_history_v1 requires 299 actor inputs")
+        super().__init__(num_blocks, self.feature_dim, hidden_dim, action_dim)
+        self.temporal_encoder = nn.Sequential(
+            nn.Linear(297, 256), nn.LayerNorm(256), nn.SiLU(), nn.Linear(256, 128),
+        )
+
+    def inputs(self, observations):
+        latent = self.temporal_encoder(observations[..., :297])
+        return torch.cat((latent, observations[..., -35:]), dim=-1)
+
+
+TITA_ESTIMATOR_ARCH = "tita_history_estimator_v1"
+TITA_STATE_SCALES = (1.5, 1.5, 1.5, .085)
+
+
+class FlashSACHistoryEstimatorActor(FlashSACHistoryActor):
+    feature_dim = 167
+
+    def __init__(self, num_blocks, input_dim, hidden_dim, action_dim):
+        super().__init__(num_blocks, input_dim, hidden_dim, action_dim)
+        self.proprioception = nn.Sequential(nn.Linear(252, 64), nn.LayerNorm(64), nn.SiLU())
+        self.estimator = nn.Sequential(nn.Linear(192, 64), nn.LayerNorm(64), nn.SiLU(), nn.Linear(64, 4))
+
+    def inputs(self, observations):
+        return self.training_inputs(observations, False)[0]
+
+    def training_inputs(self, observations, training):
+        policy_features = super().inputs(observations)
+        frames = observations[..., :297].unflatten(-1, (9, 33))
+        proprioception = self.proprioception(frames[..., :28].flatten(-2))
+        estimate = self.estimator(torch.cat((policy_features[..., :128], proprioception), dim=-1))
+        inputs = torch.cat((policy_features, estimate.detach()), dim=-1)
+        return inputs, {"state_estimate": estimate} if training else {}
+
+
+def make_actor(architecture, num_blocks, input_dim, hidden_dim, action_dim):
+    actor = {"flashsac": FlashSACActor, "tita_history_v1": FlashSACHistoryActor,
+             TITA_ESTIMATOR_ARCH: FlashSACHistoryEstimatorActor}[architecture]
+    return actor(num_blocks, input_dim, hidden_dim, action_dim)
 
 
 class FlashSACDoubleCritic(nn.Module):

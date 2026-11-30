@@ -127,3 +127,7 @@ test/lpf60_publication_build/
 # Required Apache-2.0 TITA SDK runtime dependencies.
 !sim2real/tita_ws/src/tita_robot/lib/amd64/libtita_robot.so
 !sim2real/tita_ws/src/tita_robot/lib/arm64/libtita_robot.so
+
+
+# Extracted cluster submission snapshots and historical workspaces
+/test/history_work/

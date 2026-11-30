@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import pickle
 import random
+import signal
 import time
 
 from mj_lab.flash_sac import TitaFlashSACEnv, runtime
@@ -16,6 +17,7 @@ from mj_lab.checkpoint import save_checkpoint
 from mj_lab.robots.tita.common.robot_cfg import REPO_ROOT
 from mj_lab.robots.tita.flat_env_cfg import TitaFlatEnvCfg
 from mj_lab.robots.tita.roll_pitch_height.flat_env_roll_pitch_height_cfg import TitaFlatRollPitchHeightEnvCfg
+from mj_lab.robots.tita.roll_pitch_height.history_env import TitaHistoryEnvCfg, TitaHistoryEstimatorEnvCfg
 from mj_lab.robots.tita.sit_stand.sit_stand_env_cfg import TitaSitStandEnvCfg
 from mj_lab.robots.tita.sit_stand.height_only_env_cfg import TitaHeightOnlyEnvCfg
 from mj_lab.robots.tita.walk.walk_env_cfg import TitaWalkEnvCfg
@@ -39,6 +41,8 @@ def main():
                         help='Fresh sit_stand run: keep 0.25–0.5 m goals and base/knee contact termination throughout')
     parser.add_argument('--speed-ablation', choices=('A', 'B', 'C', 'D'),
                         help='Warm-start the flat pose task with control, command mix, precise reward, or both')
+    parser.add_argument("--recovery-every", type=int, default=25000,
+                        help="Save full replay and RNG at this interval for history tasks")
     args = parser.parse_args()
     if args.speed_ablation and (args.task != 'flat_roll_pitch_height' or not args.warm_start):
         parser.error('--speed-ablation requires --task flat_roll_pitch_height and --warm_start')
@@ -50,13 +54,19 @@ def main():
              "stand_one_leg_reference_right": TitaStandOneLegRightReferenceEnvCfg,
              "stand_one_leg_anchor_left": TitaStandOneLegAnchorEnvCfg,
              "stand_one_leg_anchor_right": TitaStandOneLegRightAnchorEnvCfg,
-             "support_command": TitaSupportCommandEnvCfg, "support_velocity": TitaSupportVelocityEnvCfg}
+             "support_command": TitaSupportCommandEnvCfg, "support_velocity": TitaSupportVelocityEnvCfg,
+             "flat_history": TitaHistoryEnvCfg, "flat_history_estimator": TitaHistoryEstimatorEnvCfg}
     if args.task not in tasks:
         parser.error("--task must be " + ", ".join(tasks))
     if not args.headless:
         parser.error("Use headless training and mj_lab.scripts.play --video for preview")
     if args.standing_height_only and (args.task != 'sit_stand' or args.resume or args.warm_start):
         parser.error('--standing-height-only requires --task sit_stand and a fresh run')
+    history_task = issubclass(tasks[args.task], TitaHistoryEnvCfg)
+    if history_task and args.warm_start:
+        parser.error("History tasks require fresh training or continuation of the same run")
+    if args.recovery_every < 1:
+        parser.error("--recovery-every must be positive")
     runtime.validate_training_args(args)
     runtime.setup_imports(args.compile)
     import numpy as np
@@ -68,6 +78,14 @@ def main():
     source, metadata = runtime.read_checkpoint(args.resume or args.warm_start) if args.resume or args.warm_start else (None, None)
     if args.resume and (metadata.get("backend") != "mjlab" or metadata["task"] != args.task):
         parser.error("--resume requires a mjlab checkpoint of the selected task; use --warm_start for compatible weights")
+    if args.resume and history_task:
+        if (not metadata.get("replay_saved") or not (source / "recovery.pt").is_file()
+                or runtime.sha256(source / "recovery.pt") != metadata.get("recovery_sha256")):
+            parser.error("History task resume requires a verified recovery checkpoint")
+        saved = metadata["agent"]
+        if (args.seed, args.buffer_size, args.min_buffer, args.batch_size) != (
+                saved["seed"], saved["buffer_max_length"], saved["buffer_min_length"], saved["sample_batch_size"]):
+            parser.error("Resume requires the saved seed and replay settings")
     start_step = metadata["step"] if args.resume else 0
     if args.steps <= start_step:
         parser.error("--steps must exceed the checkpoint step")
@@ -117,6 +135,10 @@ def main():
             runtime.check_dimensions(env, metadata)
         runtime.select_buffer_device(args, env)
         learner_cfg = runtime.create_agent_config(args)
+        if history_task:
+            learner_cfg = replace(learner_cfg, actor_arch=getattr(cfg, "history_actor_arch", cfg.history_schema),
+                                  actor_hidden_dim=256, critic_hidden_dim=384,
+                                  state_estimation_weight=getattr(cfg, "state_estimation_weight", 0.))
         if args.resume:
             learner_cfg = replace(FlashSACConfig(**metadata["agent"]),
                 device_type=args.device, buffer_device_type=args.buffer_device,
@@ -127,6 +149,15 @@ def main():
         agent = runtime.make_agent(env, learner_cfg)
         if metadata:
             agent.load(str(source))
+        interrupted = False
+
+        def stop_after_step(_signum, _frame):
+            nonlocal interrupted
+            interrupted = True
+
+        if env.history is not None:
+            for sig in (signal.SIGTERM, signal.SIGINT):
+                resources.callback(signal.signal, sig, signal.signal(sig, stop_after_step))
         if args.logger == "wandb":
             import wandb
             run = wandb.init(project=args.wandb_project, entity=args.wandb_entity,
@@ -145,10 +176,25 @@ def main():
             resources.callback(writer.close)
         stream = resources.enter_context((evidence / f"{run_id}_metrics.jsonl").open("w"))
         obs = env.reset()
+        if args.resume and env.history is not None:
+            state = torch.load(source / "recovery.pt", map_location="cpu", weights_only=False)
+            if state["num_envs"] != env.num_envs:
+                raise ValueError("Resume requires the saved environment count")
+            agent.load_replay_buffer(str(source))
+            if agent.reward_normalizer:
+                agent.reward_normalizer.G_r.zero_()
+            torch.set_rng_state(state["torch"])
+            if env.device.type == "cuda":
+                torch.cuda.set_rng_state(state["cuda"], env.device)
+            np.random.set_state(state["numpy"])
+            random.setstate(state["python"])
+            updates = state["updates"]
+            print(f"[TRAINING_SIM] Restored learner/replay at {start_step}; simulator episodes reset", flush=True)
         returns = torch.zeros(env.num_envs, device=env.device)
         lengths = torch.zeros_like(returns)
         episode_returns, episode_lengths = deque(maxlen=100), deque(maxlen=100)
-        budget, latest, started = 0.0, {}, time.perf_counter()
+        budget = state["budget"] if args.resume and env.history is not None else 0.0
+        latest, started = {}, time.perf_counter()
         status = "SUSPICIOUS"
         for step in range(start_step + 1, args.steps + 1):
             if curriculum and curriculum(step, raw):
@@ -218,15 +264,24 @@ def main():
                     videos.poll()
                 print(f"[TRAINING_SIM] mjlab step={step} updates={updates} reward={metrics['reward_mean']:.5f}", flush=True)
             video_due = videos is not None and step % args.video_interval == 0
-            if step % args.save_every == 0 or video_due:
-                checkpoint, meta = save_checkpoint(env, agent, cfg, output, args.task, step)
+            recovery_due = env.history is not None and (step % args.recovery_every == 0 or interrupted)
+            if step % args.save_every == 0 or video_due or recovery_due:
+                recovery = None
+                if recovery_due:
+                    recovery = dict(num_envs=env.num_envs, updates=updates, budget=budget,
+                                    torch=torch.get_rng_state(), numpy=np.random.get_state(),
+                                    python=random.getstate(), cuda=torch.cuda.get_rng_state(env.device)
+                                    if env.device.type == "cuda" else None)
+                checkpoint, meta = save_checkpoint(env, agent, cfg, output, args.task, step, recovery=recovery)
                 checkpoint_hash, last_saved = meta["actor_sha256"], step
                 if video_due:
                     videos.submit(checkpoint, meta)
+            if interrupted:
+                break
         if last_saved != step:
             checkpoint, meta = save_checkpoint(env, agent, cfg, output, args.task, step)
             checkpoint_hash = meta["actor_sha256"]
-        status = "PASS" if updates else "SUSPICIOUS"
+        status = "PASS" if updates and not interrupted else "SUSPICIOUS"
         detail = f"Completed {step - start_step} vector steps and {updates} finite learner updates; locomotion quality not evaluated."
     except BaseException as error:
         status, detail = "FAIL", f"{type(error).__name__}: {error}"

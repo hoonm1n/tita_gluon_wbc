@@ -13,6 +13,8 @@ from flash_rl.agents.flashSAC.network import (
     FlashSACActor,
     FlashSACDoubleCritic,
     FlashSACTemperature,
+    TITA_ESTIMATOR_ARCH,
+    make_actor,
 )
 from flash_rl.agents.flashSAC.update import (
     update_actor,
@@ -76,6 +78,8 @@ class FlashSACConfig:
 
     load_optimizer: bool
     load_reward_normalizer: bool
+    actor_arch: str = "flashsac"
+    state_estimation_weight: float = 0.
 
 
 def _init_flashsac_networks(
@@ -95,7 +99,8 @@ def _init_flashsac_networks(
     )
 
     # Initialize actor
-    actor_net = FlashSACActor(
+    actor_net = make_actor(
+        cfg.actor_arch,
         num_blocks=cfg.actor_num_blocks,
         input_dim=actor_observation_dim,
         hidden_dim=cfg.actor_hidden_dim,
@@ -279,6 +284,7 @@ def _update_networks(
             device=device,
             use_amp=cfg.use_amp,
             grad_scaler=grad_scaler,
+            state_estimation_weight=cfg.state_estimation_weight,
         )
 
         # Update temperature
@@ -356,6 +362,13 @@ class FlashSACAgent(BaseAgent[FlashSACConfig]):
             self._actor_observation_dim = env_info["actor_observation_size"][-1]
         else:
             self._actor_observation_dim = self._critic_observation_dim
+        if cfg.actor_arch == TITA_ESTIMATOR_ARCH:
+            if (self._actor_observation_dim, self._critic_observation_dim, self._critic_offset) != (299, 309, 299):
+                raise ValueError("TITA state estimation requires the asymmetric history layout")
+            if not math.isfinite(cfg.state_estimation_weight) or cfg.state_estimation_weight <= 0:
+                raise ValueError("TITA state estimation requires a positive auxiliary loss weight")
+        elif cfg.state_estimation_weight != 0:
+            raise ValueError("The selected actor does not support state estimation")
 
         temp_target_entropy = 0.5 * self._action_dim * math.log(2 * math.pi * math.e * cfg.temp_target_sigma**2)
         compile_mode = _resolve_compile_mode(cfg.compile_mode)
@@ -493,6 +506,9 @@ class FlashSACAgent(BaseAgent[FlashSACConfig]):
         if self._critic_offset:
             batch["observation"] = batch["observation"][:, self._critic_offset:]
             batch["next_observation"] = batch["next_observation"][:, self._critic_offset:]
+        if self._cfg.actor_arch == TITA_ESTIMATOR_ARCH:
+            start = self._actor_observation_dim
+            batch["state_estimation_target"] = batch["observation"][:, start:start + 4]
 
         if self._cfg.normalize_reward:
             assert self.reward_normalizer is not None

@@ -1,0 +1,14 @@
+{
+  "experiment_id": "posture-platform-v1",
+  "actor_sha256": "011c043642752e3e4adc51f8d401d9dbbce8a9d2d98948f813358fde6eb893a5",
+  "checkpoint": "mj_lab/logs/flash_sac/heading_baseline/model_85000",
+  "initial": "inputs/sim100",
+  "jobs": [
+    {"id": "smoke42", "kind": "train", "entry": "test/train_progressive_posture.py", "args": ["{out}", "original", "--seed", "42", "--steps", "100"], "seed": 42, "step": 100},
+    {"id": "b142", "kind": "train", "entry": "test/train_posture_phase1.py", "args": ["{out}", "B1", "42"], "seed": 42, "step": 10000},
+    {"id": "b0-native", "kind": "eval", "entry": "test/evaluate_velocity_prioritized_stop.py", "args": ["native", "--checkpoint", "{b0}", "--output", "{out}", "--initial", "{initial}"], "seed": 73011},
+    {"id": "candidate-native", "kind": "eval", "entry": "test/evaluate_velocity_prioritized_stop.py", "args": ["native", "--checkpoint", "{input}", "--output", "{out}", "--initial", "{initial}"], "seed": 73011},
+    {"id": "candidate-dr", "kind": "eval", "entry": "test/native_posture_phase1.py", "args": ["{out}", "{input}", "dr", "{initial}"], "seed": 73011},
+    {"id": "smoke43", "kind": "train", "entry": "test/train_progressive_posture.py", "args": ["{out}", "original", "--seed", "43", "--steps", "100"], "seed": 43, "step": 100}
+  ]
+}

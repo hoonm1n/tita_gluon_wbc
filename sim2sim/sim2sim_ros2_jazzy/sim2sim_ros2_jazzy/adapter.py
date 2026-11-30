@@ -6,6 +6,7 @@ import numpy as np
 
 NATIVE_JOINTS = [f'joint_{side}_leg_{index}' for side in ('left', 'right') for index in range(1, 5)]
 ISAAC_JOINTS = [f'joint_{side}_leg_{index}' for index in range(1, 5) for side in ('left', 'right')]
+HISTORY_LAGS = (20, 14, 9, 6, 4, 3, 2, 1, 0)
 
 
 def quat_wxyz_to_rotmat(quaternion):
@@ -50,6 +51,8 @@ class ObservationBuilder:
         self.gait_cfg = cfg.get('gait_command')
         self.support_cfg = cfg.get('support_command')
         self.pose_cfg = cfg.get('pose_command')
+        history = cfg.get('history_observation')
+        self.history = HistoryObservation(history, self.defaults, self.vel_defaults) if history else None
         self.dt = cfg['control']['sim_timestep'] * cfg['control']['decimation']
         if self.heading_term is not None:
             self.heading_warmup = max(1, round(self.heading_term['params']['warmup_s'] / self.dt))
@@ -58,6 +61,8 @@ class ObservationBuilder:
         self.reset()
 
     def reset(self):
+        if self.history is not None:
+            self.history.reset()
         self.previous_wheels = None
         self.unwrapped_wheels = None
         self.reference = None
@@ -158,6 +163,8 @@ class ObservationBuilder:
         return np.array([np.clip(self.heading, -params['clip_rad'], params['clip_rad'])], dtype=np.float32)
 
     def build(self, state):
+        if self.history is not None:
+            return self.history.build(state, self.gyro_bias, self.pose_cfg['nominal_height'])
         values = {
             'ang_vel': state.base_ang_vel,
             'gravity': quat_wxyz_to_rotmat(state.base_quat_wxyz).T @ np.array([0., 0., -1.]),
@@ -200,6 +207,64 @@ class ObservationBuilder:
         if observation.shape != (self.size,) or not np.isfinite(observation).all():
             raise ValueError(f'Observation layout mismatch or non-finite values: {observation.shape}')
         return observation
+
+
+class HistoryObservation:
+    def __init__(self, contract, default_pos, default_vel):
+        self.default_pos, self.default_vel = default_pos, default_vel
+        self.gain_positive = np.asarray(contract['action_gain_positive'], dtype=np.float32)
+        self.gain_negative = np.asarray(contract['action_gain_negative'], dtype=np.float32)
+        self.frames = np.empty((21, 33), dtype=np.float32)
+        self.angle_history = np.zeros((6, 2), dtype=np.float32)
+        self.reset()
+
+    def reset(self):
+        self.tick = 0
+        self.mode = self.neutral_ticks = self.dwell = 0
+        self.unwrapped = np.zeros(2, dtype=np.float32)
+        self.stop_error = np.zeros(2, dtype=np.float32)
+        self.angle_history.fill(0.)
+
+    def build(self, state, gyro_bias, nominal_height):
+        gyro = np.asarray(state.base_ang_vel, dtype=np.float32)
+        gravity = -quat_wxyz_to_rotmat(state.base_quat_wxyz)[2]
+        position = np.asarray(state.joint_pos, dtype=np.float32)
+        velocity = np.asarray(state.joint_vel, dtype=np.float32)
+        previous = np.asarray(state.last_action, dtype=np.float32)
+        pose = (0., 0., nominal_height) if state.pose_command is None else state.pose_command
+        command = np.asarray((state.command[0], state.command[2], *pose), dtype=np.float32)
+        delta_q = (position - self.default_pos)[[0, 1, 2, 4, 5, 6]]
+        previous = previous / np.where(previous >= 0., self.gain_positive, self.gain_negative)
+        frame = np.concatenate((.25 * gyro, gravity, delta_q, .05 * (velocity - self.default_vel),
+                                previous, (command - np.float32([0, 0, 0, 0, .335]))
+                                / np.float32([1.5, 3., .524, .262, .085])))
+        if not np.isfinite(frame).all() or not np.isfinite(position).all():
+            raise ValueError('non-finite history observation')
+        tick = self.tick
+        self.frames[tick % 21] = frame.clip(-10., 10.)
+        wheel = position[[3, 7]] + position[[1, 5]] + position[[2, 6]] + np.arcsin(gravity[0].clip(-1, 1))
+        neutral = (command[:2] == 0.).all()
+        if tick == 0:
+            self.frames[:] = self.frames[0]
+            self.mode = 2 if neutral else 0
+        else:
+            delta = (wheel - self.previous_angle + np.pi) % (2 * np.pi) - np.pi
+            self.unwrapped += delta
+            travel = .0925 * (self.unwrapped - self.angle_history[(tick - 5) % 6])
+            slow = tick >= 5 and (np.abs(travel) < .01).all() and abs(gyro[2]) < .15
+            self.dwell = min(10, self.dwell + 1) if neutral and slow else 0
+            self.neutral_ticks = min(75, self.neutral_ticks + 1) if neutral else 0
+            self.angle_history[tick % 6] = self.unwrapped
+            if neutral and self.mode == 2:
+                yaw_rate = -(gravity[1] * gyro[1] + gravity[2] * gyro[2]) / max(.01, 1. - gravity[0]**2)
+                self.stop_error += (.0925 * delta.mean(), .02 * (yaw_rate - gyro_bias))
+            else:
+                self.stop_error.fill(0.)
+                self.mode = (2 if self.dwell >= 10 or self.neutral_ticks >= 75 else 1) if neutral else 0
+        self.previous_angle = wheel
+        self.tick += 1
+        history = self.frames[(tick - np.asarray(HISTORY_LAGS)) % 21].reshape(-1)
+        return np.concatenate((history, np.arcsinh(self.stop_error / .05))).clip(-10., 10.)
 
 
 class LegActionFilter:

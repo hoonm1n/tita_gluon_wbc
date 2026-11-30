@@ -3,6 +3,7 @@ from typing import Any, Optional
 import torch
 from torch.amp.grad_scaler import GradScaler
 
+from flash_rl.agents.flashSAC.network import TITA_STATE_SCALES
 from flash_rl.agents.utils.network import Network
 from flash_rl.buffers import Batch
 
@@ -89,6 +90,7 @@ def update_actor(
     device: torch.device,
     use_amp: bool,
     grad_scaler: Optional[GradScaler],
+    state_estimation_weight: float = 0.,
 ) -> dict[str, torch.Tensor]:
     """Update actor network.
 
@@ -101,6 +103,7 @@ def update_actor(
         device: Device to use.
         use_amp: Whether to use automatic mixed precision.
         grad_scaler: GradScaler for FP16 AMP.
+        state_estimation_weight: Weight of the synchronized TITA state loss.
     """
 
     with torch.autocast(device_type=device.type, dtype=torch.float16, enabled=use_amp):
@@ -126,6 +129,18 @@ def update_actor(
 
         temp_value = temperature().detach()
         actor_loss = (log_probs * temp_value - q).mean()
+        estimator_info = {}
+        if state_estimation_weight:
+            predicted = info["state_estimate"][:len(actions)].float()
+            error = predicted - batch["state_estimation_target"]
+            physical_error = error * predicted.new_tensor(TITA_STATE_SCALES)
+            tolerance = predicted.new_tensor((.10, .08, .12, .020))
+            normalized_error = physical_error / tolerance
+            estimation_loss = torch.nn.functional.smooth_l1_loss(normalized_error, torch.zeros_like(normalized_error))
+            actor_loss = actor_loss + state_estimation_weight * estimation_loss
+            rmse = physical_error.detach().square().mean(0).sqrt()
+            estimator_info = {"state_estimation_loss": estimation_loss.detach(),
+                              **dict(zip(("vx_rmse_m_s", "vy_rmse_m_s", "vz_rmse_m_s", "height_rmse_m"), rmse))}
 
         if bc_alpha > 0:
             # https://arxiv.org/abs/2306.02451
@@ -160,6 +175,7 @@ def update_actor(
         "loss": actor_loss,
         "entropy": entropy,
         "mean_action": mean_action,
+        **estimator_info,
     }
     update_info = add_prefix_to_keys(update_info, "actor")
 

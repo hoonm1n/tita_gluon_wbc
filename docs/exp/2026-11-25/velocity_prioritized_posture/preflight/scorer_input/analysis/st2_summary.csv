@@ -1,0 +1,4 @@
+policy,domain,core_height_mm,baseline_core_mm,height_reduction_pct,passes_height25,failures,height_up_mm,curve_height_mm,combined_mm,large_stop_cases,post_stop_improvement,promotable
+smoke,sim100,nan,42.778103487881836,nan,False,83,,,,1,-87.83040417337035,False
+smoke,sim1,nan,28.091502006370202,nan,False,80,,,,1,-548.1576292419916,False
+smoke,native,9.007852020052573,20.75742698313358,56.60419748858136,True,382,,7.427124306559563,25.23820661008358,4,-48.63508,False

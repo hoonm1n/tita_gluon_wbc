@@ -8,7 +8,7 @@ from runtime import REPO_ROOT, action_mapping_kwargs, setup_imports
 
 setup_imports(False)
 import torch
-from flash_rl.agents.flashSAC.network import FlashSACActor
+from flash_rl.agents.flashSAC.network import TITA_ESTIMATOR_ARCH, make_actor
 
 
 class NativeActionPolicy(torch.nn.Module):
@@ -21,7 +21,7 @@ class NativeActionPolicy(torch.nn.Module):
             self.register_buffer(name, torch.tensor(values, dtype=torch.float32))
 
     def forward(self, observations):
-        x = self.actor.embedder(observations, training=False)
+        x = self.actor.embedder(self.actor.inputs(observations), training=False)
         for block in self.actor.encoder:
             x = block(x, training=False)
         # Equivalent to UnitRMSNorm, expressed with portable ONNX operations.
@@ -33,10 +33,12 @@ class NativeActionPolicy(torch.nn.Module):
 
 
 def load_policy(path, metadata):
-    if metadata['action_dim'] != 8 or metadata['actor_obs_dim'] not in (33, 34, 35, 38, 39, 40):
-        raise ValueError('This export supports 33/34/35/38/39/40-observation, 8-action TITA actors; the saved layout is validated separately')
     cfg = metadata['agent']
-    actor = FlashSACActor(cfg['actor_num_blocks'], metadata['actor_obs_dim'], cfg['actor_hidden_dim'], 8)
+    arch = cfg.get('actor_arch', 'flashsac')
+    sizes = (299,) if arch in ('tita_history_v1', TITA_ESTIMATOR_ARCH) else (33, 34, 35, 38, 39, 40)
+    if metadata['action_dim'] != 8 or metadata['actor_obs_dim'] not in sizes:
+        raise ValueError('Unexpected TITA actor observation or action size')
+    actor = make_actor(arch, cfg['actor_num_blocks'], metadata['actor_obs_dim'], cfg['actor_hidden_dim'], 8)
     state = torch.load(path / 'actor.pt', map_location='cpu', weights_only=True)['network_state_dict']
     while state and all(name.startswith('_orig_mod.') for name in state):
         torch.nn.modules.utils.consume_prefix_in_state_dict_if_present(state, '_orig_mod.')

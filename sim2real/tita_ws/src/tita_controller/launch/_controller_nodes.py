@@ -102,6 +102,16 @@ def policy_parameters(policy_dir):
     if bool(cfg.get('pose_command')) != bool(pose):
         raise ValueError('Pose command config/layout mismatch')
     actions = interface['actions']
+    history = {}
+    if 'history_observation' in cfg:
+        saved = cfg['history_observation']
+        if (saved['schema'] != 'tita_history_v1' or saved['joint_order'] != NATIVE_JOINTS
+                or saved['lag_ticks'] != [20, 14, 9, 6, 4, 3, 2, 1, 0] or saved['rate_hz'] != 50
+                or cfg['policy']['obs_dim'] != 299 or not pose or support):
+            raise ValueError('Invalid TITA history bundle')
+        history = {'history_observation': True,
+                   'history_gain_positive': [float(v) for v in saved['action_gain_positive']],
+                   'history_gain_negative': [float(v) for v in saved['action_gain_negative']]}
     limits = {key: float(cfg['command'][key]) for key in ('max_lin_x', 'max_ang_z')}
     if support:
         # The saved ranges distinguish old zero-command policies from support locomotion.
@@ -118,6 +128,7 @@ def policy_parameters(policy_dir):
         **heading,
         **support,
         **pose,
+        **history,
         'leg_action_filter': interface.get('leg_action_filter', 'none'),
         'policy_path': str(policy_dir / 'policy.onnx'),
         'policy_dt': cfg['control']['sim_timestep'] * cfg['control']['decimation'],

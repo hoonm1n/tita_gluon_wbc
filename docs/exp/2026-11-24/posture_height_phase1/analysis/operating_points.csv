@@ -1,0 +1,5 @@
+policy,domain,height_mm,worst_vx_increase,worst_vx_case,worst_vy_increase,worst_vy_case,worst_wz_increase,worst_wz_case,worst_roll_increase,worst_roll_case,worst_pitch_increase,worst_pitch_case,worst_height_increase,worst_height_case,commanded_roll_mae_deg,commanded_pitch_mae_deg
+B0,sim100,42.778103487881836,0.0,stop,0.0,stop,0.0,stop,0.0,stop,0.0,stop,0.0,stop,1.4631902495272378,3.9424200104041294
+B0,sim1,28.091502006370202,0.0,stop,0.0,stop,0.0,stop,0.0,stop,0.0,stop,0.0,stop,1.4971005729354838,3.90678827757099
+B1_s42_10000,sim100,48.39327699374712,0.08622047999701282,height_up,0.025898092680622892,curve_right_nominal,0.05019082771388041,left_high,0.033420047315536064,height_up,0.04810326900519431,stop,0.03035009325359176,curve_right_nominal,0.24226029499824894,3.0481238301225027
+B1_s42_10000,sim1,36.9084015662504,0.10848421368673555,curve_right_high,0.007046982734787409,stop,0.02453521600284491,reverse_nominal,0.03461790684587322,forward_nominal,0.04553383757360279,stop,0.03136792617618846,turn_left,0.5813270541629947,2.765266490148826

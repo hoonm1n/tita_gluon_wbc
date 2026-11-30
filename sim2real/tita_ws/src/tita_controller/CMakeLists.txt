@@ -58,5 +58,7 @@ install(FILES ${SIM2REAL_ROOT}/config/policies.json DESTINATION share/${PROJECT_
 install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
 install(DIRECTORY ${ORT_DIR}/lib/ DESTINATION lib FILES_MATCHING PATTERN "libonnxruntime.so*")
 
-ament_environment_hooks(env/flashsac_logs.sh.in)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/env/flashsac_logs.sh.in")
+  ament_environment_hooks(env/flashsac_logs.sh.in)
+endif()
 ament_package()
