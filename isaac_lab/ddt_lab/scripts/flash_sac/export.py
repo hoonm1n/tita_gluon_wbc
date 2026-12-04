@@ -8,7 +8,7 @@ from runtime import REPO_ROOT, action_mapping_kwargs, setup_imports
 
 setup_imports(False)
 import torch
-from flash_rl.agents.flashSAC.network import TITA_ESTIMATOR_ARCH, make_actor
+from flash_rl.agents.flashSAC.network import TITA_ESTIMATOR_ARCH, TITA_VELOCITY_PROGRESS_ARCH, make_actor
 
 
 class NativeActionPolicy(torch.nn.Module):
@@ -35,7 +35,8 @@ class NativeActionPolicy(torch.nn.Module):
 def load_policy(path, metadata):
     cfg = metadata['agent']
     arch = cfg.get('actor_arch', 'flashsac')
-    sizes = (299,) if arch in ('tita_history_v1', TITA_ESTIMATOR_ARCH) else (33, 34, 35, 38, 39, 40)
+    sizes = {'tita_history_v1': (299,), TITA_ESTIMATOR_ARCH: (299,),
+             TITA_VELOCITY_PROGRESS_ARCH: (297,)}.get(arch, (33, 34, 35, 38, 39, 40))
     if metadata['action_dim'] != 8 or metadata['actor_obs_dim'] not in sizes:
         raise ValueError('Unexpected TITA actor observation or action size')
     actor = make_actor(arch, cfg['actor_num_blocks'], metadata['actor_obs_dim'], cfg['actor_hidden_dim'], 8)

@@ -67,10 +67,11 @@ class FlashSACActor(nn.Module):
 
 class FlashSACHistoryActor(FlashSACActor):
     feature_dim = 163
+    observation_dim = 299
 
     def __init__(self, num_blocks, input_dim, hidden_dim, action_dim):
-        if input_dim != 299:
-            raise ValueError("tita_history_v1 requires 299 actor inputs")
+        if input_dim != self.observation_dim:
+            raise ValueError(f"History actor requires {self.observation_dim} inputs")
         super().__init__(num_blocks, self.feature_dim, hidden_dim, action_dim)
         self.temporal_encoder = nn.Sequential(
             nn.Linear(297, 256), nn.LayerNorm(256), nn.SiLU(), nn.Linear(256, 128),
@@ -78,9 +79,15 @@ class FlashSACHistoryActor(FlashSACActor):
 
     def inputs(self, observations):
         latent = self.temporal_encoder(observations[..., :297])
-        return torch.cat((latent, observations[..., -35:]), dim=-1)
+        return torch.cat((latent, observations[..., 8 * 33:]), dim=-1)
 
 
+class FlashSACVelocityProgressActor(FlashSACHistoryActor):
+    observation_dim = 297
+    feature_dim = 161
+
+
+TITA_VELOCITY_PROGRESS_ARCH = "tita_history_velocity_progress_v1"
 TITA_ESTIMATOR_ARCH = "tita_history_estimator_v1"
 TITA_STATE_SCALES = (1.5, 1.5, 1.5, .085)
 
@@ -107,6 +114,7 @@ class FlashSACHistoryEstimatorActor(FlashSACHistoryActor):
 
 def make_actor(architecture, num_blocks, input_dim, hidden_dim, action_dim):
     actor = {"flashsac": FlashSACActor, "tita_history_v1": FlashSACHistoryActor,
+             TITA_VELOCITY_PROGRESS_ARCH: FlashSACVelocityProgressActor,
              TITA_ESTIMATOR_ARCH: FlashSACHistoryEstimatorActor}[architecture]
     return actor(num_blocks, input_dim, hidden_dim, action_dim)
 

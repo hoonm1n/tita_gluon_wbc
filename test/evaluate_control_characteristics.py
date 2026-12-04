@@ -224,7 +224,8 @@ def drive(node, t, segments, variant, previous, phase):
         node._cmd_pose_cb(Vector3(x=float(pose[0]), y=float(pose[1]), z=float(pose[2])))
 
 
-def sim_run(out, name, variant, residual, seed, parity, initial_roll=0., clocks=None):
+def sim_run(out, name, variant, residual, seed, parity, initial_roll=0., clocks=None, compact=False,
+            fixed_actions=None):
     sys.path.insert(0, str(PACKAGE))
     import rclpy
     from sim2sim_ros2_jazzy.adapter import NATIVE_JOINTS, quat_wxyz_to_rotmat, quat_wxyz_to_rpy
@@ -316,11 +317,21 @@ def sim_run(out, name, variant, residual, seed, parity, initial_roll=0., clocks=
         events = []
         base_contact_history = deque(maxlen=3)
         stopped = False
+        physics_ticks = 0
+        if compact:
+            from score_history_policy import joint_limits
+            bounds = joint_limits(NATIVE_JOINTS)
+            contact_bodies = {m.body(name).id: name for name in ("base_link", "left_leg_3", "right_leg_3")}
+            contact_force = np.empty(6)
+            held_ctrl = None
 
         def record_policy(outputs, inputs):
             nonlocal infer_row
             before = time.monotonic_ns()
-            value = infer(outputs, inputs)
+            if fixed_actions is None:
+                value = infer(outputs, inputs)
+            else:
+                value = [fixed_actions[policy_tick][None, :]]
             after = time.monotonic_ns()
             action = value[0].ravel()
             observation = inputs["nn_input0"].ravel()
@@ -354,10 +365,48 @@ def sim_run(out, name, variant, residual, seed, parity, initial_roll=0., clocks=
             return result
 
         def record_step(model, data):
-            nonlocal stopped
+            nonlocal stopped, physics_ticks, held_ctrl
             if key in ("actor_sensor_delay", "pd_sensor_delay"):
                 sensor_history.append((env.joint_pos(), env.joint_vel(),
                                        env.base_quat_sensor(), env.base_ang_vel(), env.base_lin_vel()))
+            if compact:
+                pre_t = float(d.time) - start
+                ctrl = d.ctrl[actuator_ids]
+                pd_tick = physics_ticks % env.pd_stride == 0
+                if pd_tick:
+                    expected = physics_ticks * m.opt.timestep
+                    if abs(pd_row.get("t_pd_sim", -1) - expected) > 1e-7:
+                        raise RuntimeError("Sim2Sim PD clock drift")
+                    held_ctrl = ctrl.copy()
+                    physics.append(t_pd_sim=pd_row["t_pd_sim"], pd=pd_row["pd"], ctrl=ctrl,
+                                   target=pd_row["target"])
+                elif not np.array_equal(held_ctrl, ctrl):
+                    raise RuntimeError("Sim2Sim torque changed between PD ticks")
+                step(model, data)
+                physics_ticks += 1
+                loads = np.zeros(2)
+                for contact_id, contact in enumerate(d.contact):
+                    if contact.efc_address < 0 or floor not in contact.geom:
+                        continue
+                    other = contact.geom[1] if contact.geom[0] == floor else contact.geom[0]
+                    name = contact_bodies.get(m.geom_bodyid[other])
+                    if name:
+                        mj.mj_contactForce(m, d, contact_id, contact_force)
+                        loads[int(name != "base_link")] += np.linalg.norm(contact_force[:3])
+                q = d.qpos[env.qpos_addr]
+                reason = None
+                if not (np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all()):
+                    reason = "nonfinite_state"
+                elif loads.max() > 1.:
+                    reason = "base_contact_gt_1N" if loads[0] > 1. else "knee_contact_gt_1N"
+                elif not ((bounds[:, 0] - 1e-4 <= q) & (q <= bounds[:, 1] + 1e-4)).all():
+                    reason = "joint_limit"
+                elif (np.abs(ctrl) > adapter.limit + 1e-5).any():
+                    reason = "torque_limit"
+                if reason and not stopped:
+                    events.append((pre_t, reason, float(loads.max())))
+                    stopped = True
+                return
             pre_pos, pre_vel = d.qpos.copy(), d.qvel.copy()
             true_r = rotation(pre_pos[3:7])
             pre_t = float(d.time) - start
@@ -366,6 +415,7 @@ def sim_run(out, name, variant, residual, seed, parity, initial_roll=0., clocks=
             d.xfrc_applied[m.body("base_link").id, 1] = force
             apply_ns = time.monotonic_ns()
             step(model, data)
+            physics_ticks += 1
             contacts, illegal = contact_sample(mj, m, d, floor, wheel_ids, pre_vel, true_r[:, 0])
             if not (np.isfinite(d.qpos).all() and np.isfinite(d.qvel).all()):
                 raise FloatingPointError("Non-finite MuJoCo state")
@@ -490,7 +540,7 @@ def sim_run(out, name, variant, residual, seed, parity, initial_roll=0., clocks=
             saved_config_sha256=hashes["config_sha256"], effective_config_sha256=sha256(effective_config),
             git=git_provenance(REPO), executable=sys.executable, mujoco=mj.__version__,
             xml_sha256={p.name:sha256(p) for p in (REPO / config["model"]["scene_xml"]).parent.glob("*.xml")},
-            dt_physics=m.opt.timestep, dt_policy=env.control_dt, dt_pd=m.opt.timestep if clocks is None else 1/clocks[1],
+            dt_physics=m.opt.timestep, dt_policy=env.control_dt, dt_pd=m.opt.timestep * env.pd_stride if clocks is None else 1/clocks[1],
             contact_columns=["count", "Fn_N", "slip_long_m_s", "slip_lat_m_s", "mu",
                              "position_x_m", "position_y_m", "position_z_m", "normal_x", "normal_y", "normal_z"],
             gt_columns=["vx_b", "vy_b", "vz_b", "wx_b", "wy_b", "wz_b", "roll", "pitch", "yaw", "height"],
@@ -503,7 +553,7 @@ def sim_run(out, name, variant, residual, seed, parity, initial_roll=0., clocks=
             geom_dim=m.geom_condim.tolist(), geom_priority=m.geom_priority.tolist(),
             geom_solref=m.geom_solref.tolist(), geom_solimp=m.geom_solimp.tolist(),
             segments=segments, requested_seconds=float(sum(row[0] for row in segments)),
-            ticks=policy_tick, physics_ticks=len(physics.columns["t_pre"]),
+            ticks=policy_tick, physics_ticks=physics_ticks, compact_trace=compact,
             started_monotonic_ns=request_start, wall_seconds=time.monotonic()-started, parity=parity,
         ))
         print(f"[VALIDATION_SIM] {out.name} {policy_tick} ticks, events={events}", flush=True)

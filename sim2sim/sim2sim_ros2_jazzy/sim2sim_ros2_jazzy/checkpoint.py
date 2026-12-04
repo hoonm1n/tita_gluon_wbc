@@ -212,6 +212,8 @@ def simulation_config(env, defaults, observations):
         effort = act.get('effort_limit_sim')
         robot['torque_limit'].append(_joint_value(act.get('effort_limit') if effort is None else effort, joint))
     cfg['control'].update(sim_timestep=env['sim']['dt'], decimation=env['decimation'])
+    if 'pd_period_s' in env['sim']:
+        cfg['control']['pd_period_s'] = env['sim']['pd_period_s']
     if 'sim_reset_on_policy_entry' in env:
         if not isinstance(env['sim_reset_on_policy_entry'], bool):
             raise ValueError('sim_reset_on_policy_entry must be boolean')
@@ -358,17 +360,25 @@ def describe_checkpoint(path):
         if 'history' in env:
             from .adapter import HISTORY_LAGS
             history = env['history']
-            if (history != dict(schema='tita_history_v1', lag_ticks=list(HISTORY_LAGS),
+            schema = history.get('schema')
+            specs = {
+                'tita_history_v1': (299, ('tita_history_v1', 'tita_history_estimator_v1')),
+                'tita_history_velocity_progress_v1': (297, ('tita_history_velocity_progress_v1',)),
+            }
+            if schema not in specs:
+                raise ValueError('Unsupported TITA history schema')
+            size, architectures = specs[schema]
+            if (history != dict(schema=schema, lag_ticks=list(HISTORY_LAGS),
                                 joint_order=NATIVE_JOINTS, rate_hz=50)
-                    or metadata.get('observation_schema') != history['schema']
-                    or metadata['agent'].get('actor_arch') not in (history['schema'], 'tita_history_estimator_v1')
+                    or metadata.get('observation_schema') != schema
+                    or metadata['agent'].get('actor_arch') not in architectures
                     or cfg['control']['sim_timestep'] * cfg['control']['decimation'] != .02):
                 raise ValueError('Unsupported TITA history contract')
             cfg['history_observation'] = {
                 **history, 'action_gain_positive': metadata['action_gain_positive'],
                 'action_gain_negative': metadata['action_gain_negative'],
             }
-            cfg['policy']['obs_dim'] = 299
+            cfg['policy']['obs_dim'] = size
         if metadata['actor_obs_dim'] != cfg['policy']['obs_dim']:
             raise ValueError('Saved environment observation layout does not match FlashSAC actor')
     else:

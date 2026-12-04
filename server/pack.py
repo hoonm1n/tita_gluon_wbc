@@ -22,6 +22,7 @@ EXPERIMENT_TESTS = (
     "analyze_posture_root_cause.py", "report_posture_phase1.py",
     "score_velocity_prioritized_stop.py", "train_posture_phase3.py",
     "train_posture_followup.py",
+    "evaluate_history_policy.py", "score_history_policy.py", "evaluate_pd500_native_suites.py",
 )
 
 
@@ -76,8 +77,11 @@ def pack(output, python):
         for name in EXPERIMENT_TESTS:
             copy(HERE / "test" / name, heading / "test" / name)
         for name in ("mj_lab/robots/tita/common/history_observation.py",
-                     "mj_lab/robots/tita/roll_pitch_height/history_env.py"):
-            copy(HERE / name, heading / name)
+                     "mj_lab/robots/tita/roll_pitch_height/history_env.py",
+                     "mj_lab/robots/tita/roll_pitch_height/history_velocity_progress_env.py",
+                     "mj_lab/robots/tita/roll_pitch_height/history_pd500_env.py"):
+            if (HERE / name).is_file():
+                copy(HERE / name, heading / name)
         for p in (HERE / "server").rglob("*"):
             if p.is_file() and p.suffix in {".py", ".sh", ".sbatch", ".json"}:
                 copy(p, heading / p.relative_to(HERE))
@@ -90,6 +94,23 @@ def pack(output, python):
         for name in ("initial.npz", "policy.npz"):
             path = HERE / "docs/exp/2026-11-24/posture_height_phase1/eval/B0/sim100/stop" / name
             copy(path, heading / manifest["initial"] / "stop" / name)
+
+        pd500 = heading / "server/experiments/history_pd500_scratch.json"
+        if pd500.is_file():
+            pd500_manifest = json.loads(pd500.read_text())
+            reference = Path(pd500_manifest["checkpoint"])
+            # Evaluate the frozen policy without staging its training replay.
+            source_checkpoint = Path(pd500_manifest["local_reference"])
+            for name in ("actor.pt", "critic.pt", "target_critic.pt", "temperature.pt",
+                         "agent_state.pt", "env.pkl", "env.yaml", "ddt.json", "agent.json"):
+                copy(HERE / source_checkpoint / name, heading / reference / name)
+            initial = Path(pd500_manifest["initial"])
+            copy(HERE / pd500_manifest["local_initial"], heading / initial)
+            selected = HERE / "server/experiments/history_pd500_timestep.json"
+            if selected.is_file():
+                copy(selected, heading / selected.relative_to(HERE))
+            if digest(heading / reference / "actor.pt") != pd500_manifest["actor_sha256"]:
+                raise ValueError("PD500 frozen 200K actor hash differs")
 
         upstream = SOURCE / "third_party/mjlab"
         if git(upstream, "status", "--porcelain"):

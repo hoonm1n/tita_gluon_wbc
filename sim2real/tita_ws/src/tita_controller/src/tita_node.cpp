@@ -70,7 +70,8 @@ public:
     sm_(joints("torque_limit")),
     obs_builder_(obs_layout(), joints("default_joint_angles"), joints("default_joint_velocities"), position_config(),
       heading_config(), pose_config(), param<bool>("history_observation", false),
-      history_gains("history_gain_positive"), history_gains("history_gain_negative")),
+      history_gains("history_gain_positive"), history_gains("history_gain_negative"),
+      param<bool>("history_hold", true)),
     action_adapter_(action_terms(), joints("joint_kp"), joints("joint_kd"), joints("torque_limit")),
     leg_filter_(declare_parameter("leg_action_filter", std::string("none")),
       param<std::vector<int64_t>>("action_joint"),
@@ -181,7 +182,8 @@ public:
     const auto input_shape = policy_->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
     const auto output_shape = policy_->GetOutputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
     const bool history = param<bool>("history_observation", false);
-    const auto obs_size = history ? HistoryObservation::size :
+    const auto obs_size = history ? (param<bool>("history_hold", true) ?
+      HistoryObservation::size : HistoryObservation::frame_size) :
       static_cast<int64_t>(param<std::vector<int64_t>>("obs_kind").size());
     if (history && decimation_ != 10) throw std::runtime_error("history needs a 50 Hz policy");
     if (input_shape.size() != 2 || (input_shape[0] != 1 && input_shape[0] != -1) ||

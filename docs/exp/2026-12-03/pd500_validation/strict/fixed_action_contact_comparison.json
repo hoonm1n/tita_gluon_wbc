@@ -1,0 +1,79 @@
+{
+  "execution_domain": "VALIDATION_SIM",
+  "evidence_status": "PASS",
+  "actor_sha256": "7b7e9bdfbe75d48b98e08d2516e913f2d6a2d9df828a64c59af45c6f158d6de3",
+  "results": {
+    "sim1": {
+      "2000": {
+        "ticks": 3000,
+        "mean_wheel_normal_force_first_1p8_s": [
+          125.64877593487408,
+          126.85100859624156
+        ],
+        "mean_abs_longitudinal_slip_first_1p8_s": [
+          0.008341578291411097,
+          0.010041607885510048
+        ],
+        "mean_abs_unclipped_torque_first_1p8_s": [
+          5.487990856170654,
+          6.17858362197876
+        ],
+        "event": []
+      },
+      "4000": {
+        "ticks": 100,
+        "mean_wheel_normal_force_first_1p8_s": [
+          123.74462259884726,
+          124.44460133770451
+        ],
+        "mean_abs_longitudinal_slip_first_1p8_s": [
+          0.008515205575704614,
+          0.010677919991149053
+        ],
+        "mean_abs_unclipped_torque_first_1p8_s": [
+          5.477672576904297,
+          6.157142162322998
+        ],
+        "event": [
+          "1.9857500000002468,base_contact_gt_1N,2722.909797308307"
+        ]
+      }
+    },
+    "sim100": {
+      "2000": {
+        "ticks": 3000,
+        "mean_wheel_normal_force_first_1p8_s": [
+          126.21795737170278,
+          127.01274902678138
+        ],
+        "mean_abs_longitudinal_slip_first_1p8_s": [
+          0.004776010898898368,
+          0.006921517984399744
+        ],
+        "mean_abs_unclipped_torque_first_1p8_s": [
+          6.261396408081055,
+          6.911741256713867
+        ],
+        "event": []
+      },
+      "4000": {
+        "ticks": 103,
+        "mean_wheel_normal_force_first_1p8_s": [
+          124.67810218745765,
+          125.15543388410924
+        ],
+        "mean_abs_longitudinal_slip_first_1p8_s": [
+          0.004656297463627484,
+          0.007007149355216147
+        ],
+        "mean_abs_unclipped_torque_first_1p8_s": [
+          6.279824256896973,
+          6.927794933319092
+        ],
+        "event": [
+          "2.0557500000002205,base_contact_gt_1N,3456.0239691953016"
+        ]
+      }
+    }
+  }
+}

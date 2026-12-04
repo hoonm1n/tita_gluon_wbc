@@ -1,0 +1,83 @@
+{
+  "execution_domain": "VALIDATION_SIM",
+  "evidence_status": "FAIL",
+  "actor_sha256": "7b7e9bdfbe75d48b98e08d2516e913f2d6a2d9df828a64c59af45c6f158d6de3",
+  "rates_hz": [
+    1000,
+    2000
+  ],
+  "results": {
+    "sim1/representative": {
+      "pass_pair": false,
+      "safety_differences": [],
+      "paired_pd_intervals": 1440000,
+      "wheel_saturation_pct": [
+        [
+          8.480972222222222,
+          12.458194444444445
+        ],
+        [
+          11.948194444444445,
+          17.442569444444445
+        ]
+      ],
+      "wheel_difference_pp": [
+        3.467222222222223,
+        4.984375000000001
+      ],
+      "vx": {
+        "segments": 14,
+        "mae": [
+          0.026876154638828816,
+          0.030088091677487643
+        ],
+        "difference": 0.0032119370386588277
+      },
+      "yaw": {
+        "segments": 12,
+        "mae": [
+          0.03891412485495229,
+          0.04133092018129677
+        ],
+        "difference": 0.0024167953263444786
+      }
+    },
+    "sim100/representative": {
+      "pass_pair": false,
+      "safety_differences": [],
+      "paired_pd_intervals": 1440000,
+      "wheel_saturation_pct": [
+        [
+          9.913194444444445,
+          15.060625
+        ],
+        [
+          14.32673611111111,
+          19.797152777777775
+        ]
+      ],
+      "wheel_difference_pp": [
+        4.413541666666666,
+        4.736527777777777
+      ],
+      "vx": {
+        "segments": 14,
+        "mae": [
+          0.028241304401484122,
+          0.031644803669030004
+        ],
+        "difference": 0.003403499267545882
+      },
+      "yaw": {
+        "segments": 12,
+        "mae": [
+          0.039917602019719875,
+          0.041152629607886584
+        ],
+        "difference": 0.0012350275881667094
+      }
+    }
+  },
+  "selected_hz": null,
+  "prior_rejection_sha256": null
+}

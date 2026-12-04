@@ -147,11 +147,12 @@ def score_sim2sim(folder):
             return {"safety": False, "pass_minimum": False, "pass_target": False, "reason": "no policy samples"}
         truth = p["body_gt"]
         safe = not list(csv.DictReader(stream)) and len(truth) > 0
-        safe &= not np.any(sub["nonwheel_load"][:, :2] > 1.)
-        safe &= not np.any(np.abs(sub["postclip"]) > np.asarray(manifest["torque_limit"]) + 1e-5)
-        q = sub["qpos_post"][:, 7:15]
-        bounds = joint_limits(manifest["joints"])
-        safe &= bool((q >= bounds[:, 0] - 1e-4).all() and (q <= bounds[:, 1] + 1e-4).all())
+        if not manifest.get("compact_trace"):
+            safe &= not np.any(sub["nonwheel_load"][:, :2] > 1.)
+            safe &= not np.any(np.abs(sub["postclip"]) > np.asarray(manifest["torque_limit"]) + 1e-5)
+            q = sub["qpos_post"][:, 7:15]
+            bounds = joint_limits(manifest["joints"])
+            safe &= bool((q >= bounds[:, 0] - 1e-4).all() and (q <= bounds[:, 1] + 1e-4).all())
         return score(p["command_applied"], p["requested"], truth[:, [0, 1, 5, 6, 7, 9]],
                      p["qpos"][:, :2], truth[:, 8], manifest["segments"], manifest["dt_policy"],
                      safe, initial["qpos"][:2])

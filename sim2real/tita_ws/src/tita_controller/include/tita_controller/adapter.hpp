@@ -66,7 +66,10 @@ inline bool exceeds_fall_tilt(const std::array<double, 4> & quaternion, double l
 class HistoryObservation
 {
 public:
+  static constexpr int frame_size = 297;
   static constexpr int size = 299;
+
+  explicit HistoryObservation(bool hold = true) : hold_(hold) {}
 
   void reset()
   {
@@ -101,6 +104,27 @@ public:
     append(s.pose_command[0] / .524);
     append(s.pose_command[1] / .262);
     append((s.pose_command[2] - .335) / .085);
+    if (tick_ == 0) frames_.fill(frame);
+    if (hold_) update_hold(s, command, gravity, gyro_bias);
+    std::vector<float> observation;
+    observation.reserve(hold_ ? size : frame_size);
+    for (const std::size_t lag : {20, 14, 9, 6, 4, 3, 2, 1, 0}) {
+      const auto & sample = frames_[(tick_ + frames_.size() - lag) % frames_.size()];
+      observation.insert(observation.end(), sample.begin(), sample.end());
+    }
+    if (hold_) {
+      for (double error : stop_error_) {
+        observation.push_back(static_cast<float>(std::clamp(std::asinh(error / .05), -10., 10.)));
+      }
+    }
+    ++tick_;
+    return observation;
+  }
+
+private:
+  void update_hold(const RobotState & s, const std::array<double, 3> & command,
+    const std::array<double, 3> & gravity, double gyro_bias)
+  {
     const auto pitch = std::asin(std::clamp(gravity[0], -1., 1.));
     const std::array<double, 2> wheel{
       s.joint_pos[3] + s.joint_pos[1] + s.joint_pos[2] + pitch,
@@ -110,7 +134,6 @@ public:
     }
     const bool neutral = command[0] == 0. && command[2] == 0.;
     if (tick_ == 0) {
-      frames_.fill(frame);
       mode_ = neutral ? 2 : 0;
     } else {
       bool slow = tick_ >= 5 && std::abs(s.ang_vel[2]) < .15;
@@ -136,20 +159,9 @@ public:
       }
     }
     previous_ = wheel;
-    std::vector<float> observation;
-    observation.reserve(size);
-    for (const std::size_t lag : {20, 14, 9, 6, 4, 3, 2, 1, 0}) {
-      const auto & sample = frames_[(tick_ + frames_.size() - lag) % frames_.size()];
-      observation.insert(observation.end(), sample.begin(), sample.end());
-    }
-    for (double error : stop_error_) {
-      observation.push_back(static_cast<float>(std::clamp(std::asinh(error / .05), -10., 10.)));
-    }
-    ++tick_;
-    return observation;
   }
 
-private:
+  bool hold_;
   std::array<std::array<float, 33>, 21> frames_{};
   std::array<std::array<double, 2>, 6> recent_{};
   std::array<double, 2> previous_{}, unwrapped_{}, stop_error_{};
@@ -162,10 +174,10 @@ class ObservationBuilder
 public:
   ObservationBuilder(std::vector<ObsElement> layout, Joints default_pos, Joints default_vel,
     WheelPositionConfig position = {}, HeadingConfig heading = {}, PoseCommandConfig pose = {},
-    bool history = false, Joints positive_gain = {}, Joints negative_gain = {})
+    bool history = false, Joints positive_gain = {}, Joints negative_gain = {}, bool history_hold = true)
   : layout_(std::move(layout)), default_pos_(default_pos), default_vel_(default_vel), position_(position),
     heading_cfg_(heading), pose_cfg_(pose), history_enabled_(history),
-    positive_gain_(positive_gain), negative_gain_(negative_gain)
+    positive_gain_(positive_gain), negative_gain_(negative_gain), history_(history_hold)
   {
     heading_enabled_ = std::any_of(layout_.begin(), layout_.end(),
       [](const auto & e) {return e.kind == HeadingError;});

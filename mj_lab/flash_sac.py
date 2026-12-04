@@ -9,6 +9,19 @@ SHARED = Path(__file__).resolve().parents[1] / "isaac_lab/ddt_lab/scripts/flash_
 sys.path.insert(0, str(SHARED))
 import runtime  # noqa: E402
 
+def make_native_env(cfg, **kwargs):
+    from mjlab.envs import ManagerBasedRlEnv
+
+    if getattr(cfg, "history_schema", None) is not None:
+        from .robots.tita.roll_pitch_height.history_velocity_progress_env import SCHEMA, VelocityProgressEnv
+        if cfg.history_schema == SCHEMA:
+            if hasattr(cfg, "pd_period_s"):
+                from .robots.tita.roll_pitch_height.history_pd500_env import HistoryPd500Env
+                return HistoryPd500Env(cfg, **kwargs)
+            return VelocityProgressEnv(cfg, **kwargs)
+    return ManagerBasedRlEnv(cfg, **kwargs)
+
+
 class TitaFlashSACEnv:
     def __init__(self, env, action_gain_negative=None, action_gain_positive=None):
         if env.cfg.auto_reset:
@@ -19,7 +32,11 @@ class TitaFlashSACEnv:
         self.history = None
         if getattr(env.cfg, "history_schema", None):
             from .robots.tita.roll_pitch_height.history_env import HistoryPolicyState
-            self.history = env.history_policy_state = HistoryPolicyState(env)
+            from .robots.tita.roll_pitch_height.history_velocity_progress_env import VelocityProgressEnv, VelocityProgressHistory
+            if isinstance(env, VelocityProgressEnv):
+                self.history = VelocityProgressHistory(env)
+            else:
+                self.history = env.history_policy_state = HistoryPolicyState(env)
             self.previous = torch.zeros((self.num_envs, self.action_dim), device=self.device)
         obs, _ = self._reset_observations()
         self.actor_obs_dim, self.critic_obs_dim = obs["policy"].shape[1], obs["critic"].shape[1]

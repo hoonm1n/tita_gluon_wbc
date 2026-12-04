@@ -60,6 +60,13 @@ class TitaMujocoEnv:
         self.model.opt.timestep = float(cfg['control']['sim_timestep'])
         self.decimation = int(cfg['control']['decimation'])
         self.control_dt = self.model.opt.timestep * self.decimation
+        pd_period = float(cfg['control'].get('pd_period_s', self.model.opt.timestep))
+        ratio = pd_period / self.model.opt.timestep
+        if not np.isfinite(ratio) or ratio < 1.:
+            raise ValueError('PD period must be at least one physics step')
+        self.pd_stride = round(ratio)
+        if not np.isclose(ratio, self.pd_stride, rtol=0., atol=1e-9) or self.decimation % self.pd_stride:
+            raise ValueError('PD and policy periods must be integer multiples of their inner loops')
         self.joint_names = NATIVE_JOINTS
         joint_ids = [mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, name) for name in self.joint_names]
         self.actuator_ids = [mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_ACTUATOR,
@@ -132,7 +139,7 @@ class TitaMujocoEnv:
         if (not np.isfinite([minimum_ms, maximum_ms]).all()
                 or not 0 <= minimum_ms <= maximum_ms <= 100):
             raise ValueError('Torque delay requires 0 <= minimum <= maximum <= 100 ms')
-        tick_ms = self.model.opt.timestep * 1000.
+        tick_ms = self.model.opt.timestep * self.pd_stride * 1000.
         self.delay_steps = tuple(int(np.ceil(value / tick_ms - 1e-9)) for value in (minimum_ms, maximum_ms))
         self._reset_delay()
 
@@ -150,13 +157,13 @@ class TitaMujocoEnv:
             return torque
         self.torque_history.append(np.asarray(torque).copy())
         lag = low if low == high else int(self.delay_rng.integers(low, high+1))
-        self.last_delay_ms = lag * self.model.opt.timestep * 1000.
+        self.last_delay_ms = lag * self.model.opt.timestep * self.pd_stride * 1000.
         return self.torque_history[-1-lag].copy()
 
     def perturbation_settings(self):
         return dict(ground_friction=self.cfg['model'].get('ground_friction'),
                     sensor_noise_std=self.sensor_noise.copy(), sensor_seed=42, delay_seed=43,
-                    torque_delay_range_ms=[step*self.model.opt.timestep*1000. for step in self.delay_steps],
+                    torque_delay_range_ms=[step*self.model.opt.timestep*self.pd_stride*1000. for step in self.delay_steps],
                     last_torque_delay_ms=self.last_delay_ms,
                     delay_model='Common eight-joint command-history lag, uniformly resampled each physics tick')
 
@@ -199,11 +206,12 @@ class TitaMujocoEnv:
         return value.astype(np.float32)
 
     def step_with_torque_callback(self, callback):
-        for _ in range(self.decimation):
-            torque = callback(self.joint_pos(), self.joint_vel())
-            if not np.isfinite(torque).all():
-                raise ValueError('Non-finite torque')
-            self.data.ctrl[self.actuator_ids] = self.delayed_torque(torque)
+        for tick in range(self.decimation):
+            if tick % self.pd_stride == 0:
+                torque = callback(self.joint_pos(), self.joint_vel())
+                if not np.isfinite(torque).all():
+                    raise ValueError('Non-finite torque')
+                self.data.ctrl[self.actuator_ids] = self.delayed_torque(torque)
             self.mujoco.mj_step(self.model, self.data)
         if self.cfg.get('learned_residual'):
             self.mujoco.mj_forward(self.model, self.data)

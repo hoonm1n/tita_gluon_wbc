@@ -1,0 +1,48 @@
+{
+  "execution_domain": "VALIDATION_SIM",
+  "evidence_status": "NOT_TESTED",
+  "actor_sha256": "7b7e9bdfbe75d48b98e08d2516e913f2d6a2d9df828a64c59af45c6f158d6de3",
+  "rates_hz": [
+    2000,
+    4000
+  ],
+  "results": {
+    "native/edge": {
+      "pass_pair": true,
+      "safety_differences": [],
+      "paired_pd_intervals": 1680000,
+      "wheel_saturation_pct": [
+        [
+          0.07083333333333333,
+          0.19922619047619047
+        ],
+        [
+          0.07273809523809523,
+          0.2120238095238095
+        ]
+      ],
+      "wheel_difference_pp": [
+        0.0019047619047618948,
+        0.01279761904761905
+      ],
+      "vx": {
+        "segments": 18,
+        "mae": [
+          0.03677376463181443,
+          0.03693458644880189
+        ],
+        "difference": 0.00016082181698746228
+      },
+      "yaw": {
+        "segments": 18,
+        "mae": [
+          0.07201619653238191,
+          0.07244180422276258
+        ],
+        "difference": 0.0004256076903806777
+      }
+    }
+  },
+  "selected_hz": null,
+  "prior_rejection_sha256": null
+}

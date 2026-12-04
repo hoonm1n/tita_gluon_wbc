@@ -38,12 +38,16 @@ unset WANDB_API_KEY
 IFS=, read -r -a job_rows <<< "$jobs"
 job=${job_rows[${SLURM_ARRAY_TASK_ID:-0}]:?}
 stage() {
-    local path=$1 digest=$2 dest=$3 staged
+    local path=$1 digest=$2 dest=$3 staged start
+    start=$SECONDS
     staged="$scratch/${path##*/}"
+    printf '[stage] Copy %s to job SSD\n' "${path##*/}"
     cp "$path" "$staged"
+    printf '[stage] Copy completed in %s seconds\n' "$((SECONDS - start))"
     printf '%s  %s\n' "$digest" "$staged" | sha256sum -c
     tar -xzf "$staged" -C "$dest"
     rm -- "$staged"
+    printf '[stage] Verified archive unpacked after %s seconds\n' "$((SECONDS - start))"
 }
 stage "$project/inputs/source-$source_sha.tar.gz" "$source_sha" "$scratch/code"
 stage "$project/dist/runtime-$runtime_sha.tar.gz" "$runtime_sha" "$scratch/runtime"

@@ -4,9 +4,9 @@
 
 #include "tita_controller/adapter.hpp"
 
-int main()
+int main(int argc, char **)
 {
-  tita::HistoryObservation history;
+  tita::HistoryObservation history(argc == 1);
   tita::Joints q0{0., .8, -1.5, 0., 0., .8, -1.5, 0.};
   tita::Joints dq0{};
   tita::Joints gains{2.8, 2., 2.8, 6., 2.8, 2., 2.8, 6.};

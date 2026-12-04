@@ -104,6 +104,8 @@ def playback_contract(cfg):
             "actuators": motors, "wheel_collision": "sphere"}, "terrain": {"terrain_type": cfg.scene.terrain.terrain_type}},
             "sim": {"dt": cfg.sim.mujoco.timestep}, "decimation": cfg.decimation,
             "observations": {"policy": policy}, "actions": actions, "commands": commands}
+    if hasattr(cfg, "pd_period_s"):
+        result["sim"]["pd_period_s"] = cfg.pd_period_s
     if (getattr(cfg, "sim_reset_on_policy_entry", False)
             or ("gait" in commands and commands["gait"]["step_in_place"]
                 and all(bounds == [0., 0.] for bounds in commands["base_velocity"]["ranges"].values()))):
@@ -127,9 +129,17 @@ def save_checkpoint(env, agent, cfg, output, task, step, *, recovery=None):
                 env_config_sha256=runtime.sha256(path / "env.pkl"))
     if getattr(cfg, "history_schema", None):
         meta["observation_schema"] = cfg.history_schema
+    if hasattr(cfg, "pd_period_s"):
+        meta.update(physics_timestep_s=cfg.sim.mujoco.timestep, pd_period_s=cfg.pd_period_s,
+                    policy_period_s=cfg.sim.mujoco.timestep * cfg.decimation,
+                    reward_group=cfg.reward_group, collected_transitions=step * env.num_envs)
+    if getattr(cfg, "experiment_lineage", None):
+        meta.update(experiment_lineage=cfg.experiment_lineage, experiment_run_id=cfg.experiment_run_id)
     if recovery is not None:
         agent.save_replay_buffer(str(path))
         torch.save(recovery, path / "recovery.pt")
+        if getattr(cfg, "experiment_lineage", None):
+            meta["replay_sha256"] = runtime.sha256(path / "replay_buffer.pt")
         meta["replay_saved"] = True
         meta["recovery_sha256"] = runtime.sha256(path / "recovery.pt")
     for name, values in (("env.yaml", playback_contract(cfg)), ("mjlab_env.yaml", plain(cfg))):

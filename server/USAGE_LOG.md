@@ -137,3 +137,55 @@
 - 2026-11-30T11:11:13+09:00 · junghoonk · fetch history_estimator/phase2-42/1634320/partial-result.tar.gz
 
 - 2026-11-30T11:11:25+09:00 · junghoonk · closed ControlMaster
+
+- 2026-12-03T16:50:58+09:00 · junghoonk · read-only identity, quota, partitions and Slurm priority configuration
+
+- 2026-12-03T16:57:56+09:00 · junghoonk · sync source 8e43c0ee328c2b4fc9d8f26ab04c7fb00a9fcaabf45d5d84893b8be746682d2c
+
+- 2026-12-03T17:00:53+09:00 · junghoonk · submitted submit history_pd500_scratch | 1710643 | --output=/home3/junghoonk/tita/logs/run_%j.out --time=30 | /home3/junghoonk/tita 8e43c0ee328c2b4fc9d8f26ab04c7fb00a9fcaabf45d5d84893b8be746682d2c a30309da77b7ba2a22be79c0e7d5f0ce42e25b556443dcbaa694cbf960942843 history_pd500_scratch frozen-1000-representative - -
+
+- 2026-12-03T17:01:12+09:00 · junghoonk · submitted submit history_pd500_scratch | 1710644 | --output=/home3/junghoonk/tita/logs/run_%j.out --time=30 --dependency=afterok:1710643 --kill-on-invalid-dep=yes | /home3/junghoonk/tita 8e43c0ee328c2b4fc9d8f26ab04c7fb00a9fcaabf45d5d84893b8be746682d2c a30309da77b7ba2a22be79c0e7d5f0ce42e25b556443dcbaa694cbf960942843 history_pd500_scratch frozen-2000-representative - -
+
+- 2026-12-03T17:09:02+09:00 · junghoonk · sync source cf75b4aa6a1a8b530c388a78f6dbac9e926fb1b183f1494129f7dc4b1bbf0f9a
+
+- 2026-12-03T17:07+09:00 · junghoonk · single combined status check for 1710643 and 1710644. A100-80GB ×1, 4 CPU, 16 GiB and 30 minutes each. 1710643 running on n80, 1710644 pending its successful completion.
+
+- 2026-12-03T17:14:09+09:00 · junghoonk · submitted submit history_pd500_scratch | 1710708 | --output=/home3/junghoonk/tita/logs/run_%j.out --time=60 --dependency=afterok:1710644 --kill-on-invalid-dep=yes | /home3/junghoonk/tita cf75b4aa6a1a8b530c388a78f6dbac9e926fb1b183f1494129f7dc4b1bbf0f9a a30309da77b7ba2a22be79c0e7d5f0ce42e25b556443dcbaa694cbf960942843 history_pd500_scratch frozen-2000-bundle - -
+
+- 2026-12-03T17:14:09+09:00 · junghoonk · submitted submit history_pd500_scratch | 1710709 | --output=/home3/junghoonk/tita/logs/run_%j.out --time=90 --dependency=afterok:1710708 --kill-on-invalid-dep=yes | /home3/junghoonk/tita cf75b4aa6a1a8b530c388a78f6dbac9e926fb1b183f1494129f7dc4b1bbf0f9a a30309da77b7ba2a22be79c0e7d5f0ce42e25b556443dcbaa694cbf960942843 history_pd500_scratch frozen-4000-bundle - -
+
+- 2026-12-03T17:14+09:00 · junghoonk · 1710708 and 1710709 each request A100-80GB ×1, hpgpu, 4 CPU and 16 GiB. The 60- and 90-minute Native suite jobs depend on earlier successful jobs and run one GPU job at a time.
+
+- 2026-12-03T17:22:29+09:00 · junghoonk · combined status check. 1710643 had been running for 21m35s. The Slurm log showed the source checksum only. 1710644, 1710708 and 1710709 were pending dependency completion.
+
+- 2026-12-03T17:23+09:00 · junghoonk · verified the referenced runtime archive size, 4,536,787,371 bytes. Started equivalent Native validation pairs on the workstation while the cluster evaluation stages.
+
+- 2026-12-03T17:38:25+09:00 · junghoonk · submitted runtime I/O probe 1710799. cpu-max16/nogpu, 1 CPU, 1 GiB RAM, 5 min, no GPU.
+
+- 2026-12-03T17:52:54+09:00 · junghoonk · collected CPU job 1710799 stdout. n8 copied the two 64 MiB runtime samples at 2.3 and 2.2 MB/s. Copy alone projects to 33–34 minutes for the 4.54 GB archive. The next smoke will budget 75 minutes for staging and training.
+
+- 2026-12-03T18:08:45+09:00 · junghoonk · sync source abe9dcfeab1445bf1e9db8ad4bc02e5774b1dd25e97c7cdccd635bc892fb46d7
+
+- 2026-12-03T18:11:38+09:00 · junghoonk · submitted submit history_pd500_scratch | 1710932 | --output=/home3/junghoonk/tita/logs/run_%j.out --time=75 | /home3/junghoonk/tita abe9dcfeab1445bf1e9db8ad4bc02e5774b1dd25e97c7cdccd635bc892fb46d7 a30309da77b7ba2a22be79c0e7d5f0ce42e25b556443dcbaa694cbf960942843 history_pd500_scratch smoke-no_progress - -
+
+- 2026-12-03T18:11:39+09:00 · junghoonk · submitted submit history_pd500_scratch | 1710933 | --output=/home3/junghoonk/tita/logs/run_%j.out --time=75 --dependency=afterok:1710932 --kill-on-invalid-dep=yes | /home3/junghoonk/tita abe9dcfeab1445bf1e9db8ad4bc02e5774b1dd25e97c7cdccd635bc892fb46d7 a30309da77b7ba2a22be79c0e7d5f0ce42e25b556443dcbaa694cbf960942843 history_pd500_scratch smoke-progress - -
+
+- 2026-12-03T18:11+09:00 · junghoonk · smoke jobs 1710932 and 1710933 each request A100-80GB ×1, hpgpu, 4 CPU, 16 GiB and 75 minutes; 1710933 depends on 1710932.
+
+- 2026-12-03T18:15:41+09:00 · junghoonk · 1710932 running on n80, runtime copied in 202 seconds and SHA-256 verified. 1710933 pending dependency.
+
+- 2026-12-03T18:31:15+09:00 · junghoonk · 1710932 running on n80. Runtime unpack and verification completed after 261 seconds of runtime staging. 1710933 pending dependency.
+
+- 2026-12-03T18:33:15+09:00 · junghoonk · sync source 14af4c196dc8666853ccee3ee64aeacb65d484e7510af0fb4b78b7c14adc11e0
+
+- 2026-12-03T18:45:35+09:00 · junghoonk · 1710932 running on n80 at 33m56s. 1710933 remains dependent. The shared stdout gives staging details; the smoke process log is on job SSD until publication.
+
+- 2026-12-03T19:01:30+09:00 · junghoonk · fetch history_pd500_scratch/smoke-no_progress/1710932/result.tar.gz
+
+- 2026-12-03T19:03:18+09:00 · junghoonk · sync source 92e830c26177d426e2c499ece90cbe323549054cbc92625dfb67169485ab3c00
+
+- 2026-12-03T21:54:04+09:00 · junghoonk · fetch history_pd500_scratch/smoke-progress/1710933/result.tar.gz
+
+- 2026-12-03T21:54+09:00 · junghoonk · fetched and checksum-verified 1710933 result.tar.gz. Both A100 smoke results validated with 2,500 vector steps and 4,948 learner updates.
+
+- 2026-12-03T22:04:48+09:00 · junghoonk · closed ControlMaster

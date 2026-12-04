@@ -80,6 +80,22 @@ class FlashSACConfig:
     load_reward_normalizer: bool
     actor_arch: str = "flashsac"
     state_estimation_weight: float = 0.
+    learning_rate_update_budget: int = 0
+
+
+def _learning_rate_lambda(cfg, update_period):
+    decay_steps = cfg.learning_rate_decay_step
+    if cfg.learning_rate_update_budget:
+        optimizer_updates = (cfg.learning_rate_update_budget + update_period - 1) // update_period
+        decay_steps = max(1, optimizer_updates - 1)
+    schedule = warmup_cosine_decay_scheduler(
+        init_value=cfg.learning_rate_init,
+        peak_value=cfg.learning_rate_peak,
+        end_value=cfg.learning_rate_end,
+        warmup_steps=cfg.learning_rate_warmup_step,
+        decay_steps=decay_steps,
+    )
+    return lambda step: schedule(step) / cfg.learning_rate_peak
 
 
 def _init_flashsac_networks(
@@ -89,15 +105,6 @@ def _init_flashsac_networks(
     cfg: FlashSACConfig,
     device: torch.device,
 ) -> tuple[Network, Network, Network, Network]:
-    # Create learning rate schedule
-    warmup_cosine_decay_lr = warmup_cosine_decay_scheduler(
-        init_value=cfg.learning_rate_init,
-        peak_value=cfg.learning_rate_peak,
-        end_value=cfg.learning_rate_end,
-        warmup_steps=cfg.learning_rate_warmup_step,
-        decay_steps=cfg.learning_rate_decay_step,
-    )
-
     # Initialize actor
     actor_net = make_actor(
         cfg.actor_arch,
@@ -111,7 +118,7 @@ def _init_flashsac_networks(
     actor_optimizer = optim.Adam(actor_net.parameters(), lr=cfg.learning_rate_peak, fused=use_fused)
     actor_scheduler = torch.optim.lr_scheduler.LambdaLR(
         actor_optimizer,
-        lr_lambda=lambda step: warmup_cosine_decay_lr(step) / cfg.learning_rate_peak,
+        lr_lambda=_learning_rate_lambda(cfg, cfg.actor_update_period),
     )
     actor = Network(
         network=actor_net,
@@ -142,7 +149,7 @@ def _init_flashsac_networks(
     )
     critic_scheduler = torch.optim.lr_scheduler.LambdaLR(
         critic_optimizer,
-        lr_lambda=lambda step: warmup_cosine_decay_lr(step) / cfg.learning_rate_peak,
+        lr_lambda=_learning_rate_lambda(cfg, 1),
     )
     critic = Network(
         network=critic_net,
@@ -183,7 +190,7 @@ def _init_flashsac_networks(
     )
     temp_scheduler = torch.optim.lr_scheduler.LambdaLR(
         temp_optimizer,
-        lr_lambda=lambda step: warmup_cosine_decay_lr(step) / cfg.learning_rate_peak,
+        lr_lambda=_learning_rate_lambda(cfg, cfg.actor_update_period),
     )
     temperature = Network(
         network=temp_net,

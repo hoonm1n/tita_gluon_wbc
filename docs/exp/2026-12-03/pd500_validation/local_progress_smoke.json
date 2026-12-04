@@ -1,0 +1,14 @@
+{
+  "job_id": null,
+  "actor_sha256": "0f7d5a46647ed85087dbb7bd4ac9d2fa088c26b662f1e8950e47f28878189ae6",
+  "transitions_per_second": 30084.534792985367,
+  "max_rss_kib": 2680876,
+  "peak_cuda_device_used_bytes": 7361396736,
+  "estimated_minutes": 454.16190937010884,
+  "wall_minutes": 570,
+  "execution_domain": "TRAINING_SIM",
+  "evidence_status": "PASS",
+  "projected_hours_per_arm": 7.563871508114971,
+  "free_bytes": 128990543872,
+  "checkpoint": "/home/kim/tita_ws/.pd500/tita_gluon_wbc_heading/docs/exp/2026-12-03/pd500_validation/local_smoke_progress/publish/model_2500"
+}

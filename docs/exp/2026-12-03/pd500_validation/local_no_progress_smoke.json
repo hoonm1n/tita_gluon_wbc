@@ -1,0 +1,11 @@
+{
+  "execution_domain": "TRAINING_SIM",
+  "evidence_status": "PASS",
+  "checkpoint": "/home/kim/tita_ws/.pd500/tita_gluon_wbc_heading/mj_lab/logs/flash_sac/tita_mjlab_215123_124981/model_2500",
+  "actor_sha256": "475910ef253677d2928e056f57c1e3317317342785aff3f69283ee58b8c28d80",
+  "transitions_per_second": 29976.60511680429,
+  "peak_cuda_device_used_bytes": 7587430400,
+  "projected_hours_per_arm": 7.591104952308039,
+  "two_arms_checkpoint_bytes": 84962290384,
+  "local_free_bytes": 133919817728
+}

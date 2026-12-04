@@ -1,0 +1,83 @@
+{
+  "execution_domain": "VALIDATION_SIM",
+  "evidence_status": "NOT_TESTED",
+  "actor_sha256": "7b7e9bdfbe75d48b98e08d2516e913f2d6a2d9df828a64c59af45c6f158d6de3",
+  "rates_hz": [
+    2000,
+    4000
+  ],
+  "results": {
+    "sim1/representative": {
+      "pass_pair": true,
+      "safety_differences": [],
+      "paired_pd_intervals": 1440000,
+      "wheel_saturation_pct": [
+        [
+          11.948194444444445,
+          17.442569444444445
+        ],
+        [
+          11.457569444444445,
+          15.873194444444444
+        ]
+      ],
+      "wheel_difference_pp": [
+        0.4906250000000001,
+        1.5693750000000006
+      ],
+      "vx": {
+        "segments": 14,
+        "mae": [
+          0.030088091677487643,
+          0.02963222537842387
+        ],
+        "difference": 0.00045586629906377296
+      },
+      "yaw": {
+        "segments": 12,
+        "mae": [
+          0.04133092018129677,
+          0.041550991675354886
+        ],
+        "difference": 0.0002200714940581161
+      }
+    },
+    "sim100/representative": {
+      "pass_pair": true,
+      "safety_differences": [],
+      "paired_pd_intervals": 1440000,
+      "wheel_saturation_pct": [
+        [
+          14.32673611111111,
+          19.797152777777775
+        ],
+        [
+          14.056805555555554,
+          19.37666666666667
+        ]
+      ],
+      "wheel_difference_pp": [
+        0.2699305555555559,
+        0.4204861111111097
+      ],
+      "vx": {
+        "segments": 14,
+        "mae": [
+          0.031644803669030004,
+          0.03332778884466237
+        ],
+        "difference": 0.0016829851756323677
+      },
+      "yaw": {
+        "segments": 12,
+        "mae": [
+          0.041152629607886584,
+          0.041232546996711035
+        ],
+        "difference": 7.99173888244506e-05
+      }
+    }
+  },
+  "selected_hz": null,
+  "prior_rejection_sha256": null
+}

@@ -1,5 +1,6 @@
 """Run a declared TITA experiment and preserve sealed outputs."""
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import json
 import os
@@ -10,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+from tempfile import TemporaryDirectory
 import time
 
 from pack import digest, verify
@@ -41,18 +43,26 @@ def seal(path):
     return meta
 
 
-def archive(destination, *paths, without_checkpoints=False):
+def archive(destination, *paths, without_checkpoints=False, staging=None):
     partial = destination.with_suffix(".partial")
     def retain(member):
         if without_checkpoints and any(re.fullmatch(r"model_\d+", part) for part in Path(member.name).parts):
             return None
         return member
 
-    with partial.open("xb") as stream, tarfile.open(fileobj=stream, mode="w:gz", compresslevel=1) as tar:
-        for path in paths:
-            if path.exists():
-                tar.add(path, arcname=path.name, filter=retain)
-    sha = digest(partial)
+    staging_area = TemporaryDirectory(dir=staging) if staging is not None else nullcontext()
+    with staging_area as directory:
+        staged = Path(directory) / destination.name if directory else partial
+        with staged.open("xb") as stream, tarfile.open(fileobj=stream, mode="w:gz", compresslevel=1) as tar:
+            for path in paths:
+                if path.exists():
+                    tar.add(path, arcname=path.name, filter=retain)
+        sha = digest(staged)
+        if directory:
+            # Keep compression and the checksum read on job SSD. Publish one
+            # sequential copy, then expose its checksum for verified fetches.
+            with staged.open("rb") as source, partial.open("xb") as converted:
+                shutil.copyfileobj(source, converted, length=8 * 1024 * 1024)
     partial.rename(destination)
     destination.with_name(destination.name + ".sha256").write_text(f"{sha}  {destination.name}\n")
 
@@ -60,6 +70,9 @@ def archive(destination, *paths, without_checkpoints=False):
 def run(args):
     manifest = json.loads(args.manifest.read_text())
     job = next(row for row in manifest["jobs"] if row["id"] == args.job)
+    pd500 = manifest["experiment_id"] == "tita-history-pd500-scratch-v1"
+    if args.link_local_checkpoints and (not pd500 or args.backend != "local" or job["kind"] != "train"):
+        raise ValueError("Checkpoint links require local PD500 training")
     b0 = ROOT / manifest["checkpoint"]
     if digest(b0 / "actor.pt") != manifest["actor_sha256"]:
         raise ValueError("B0 hash differs")
@@ -69,6 +82,22 @@ def run(args):
         raise ValueError("Entry point outside source")
     out = args.work / "output"
     params = {"out": out, "b0": b0, "initial": ROOT / manifest["initial"]}
+    if job.get("requires_pd500_timestep"):
+        selection = ROOT / "server/experiments/history_pd500_timestep.json"
+        if not selection.is_file():
+            raise ValueError("The PD500 physics timestep has not been selected")
+        selected = json.loads(selection.read_text())
+        hz = selected.get("selected_hz")
+        suites = {"native/representative", "native/edge", "native/combined",
+                  "sim1/representative", "sim1/edge", "sim100/representative", "sim100/edge"}
+        results = selected.get("results", {})
+        if (hz not in (1000, 2000) or selected.get("rates_hz") != [hz, 2 * hz]
+                or selected.get("actor_sha256") != manifest["actor_sha256"]
+                or selected.get("evidence_status") != "PASS" or set(results) != suites
+                or not all(row["pass_pair"] for row in results.values())
+                or (hz == 2000 and not selected.get("prior_rejection_sha256"))):
+            raise ValueError("A passing PD500 physics comparison is required")
+        params["physics_hz"] = hz
     if args.input:
         seal(args.input)
         params["input"] = args.input.resolve()
@@ -95,12 +124,20 @@ def run(args):
                    "--wandb_mode", "offline",
                    "--compile" if agent["use_compile"] else "--no-compile",
                    "--amp" if agent["use_amp"] else "--no-amp"]
-    if job.get("native_worktree"):
+        if "--experiment-lineage" in job["args"]:
+            index = job["args"].index("--experiment-lineage")
+            if (meta["task"] != job["args"][job["args"].index("--task") + 1]
+                    or meta.get("experiment_lineage") != job["args"][index + 1]):
+                raise ValueError("Recovery must belong to the selected experiment job")
+            command[command.index("--save_every") + 1] = job["args"][job["args"].index("--save_every") + 1]
+            command += ["--experiment-lineage", job["args"][index + 1], "--recovery-every",
+                        job["args"][job["args"].index("--recovery-every") + 1]]
+    if job.get("native_worktree") and job["kind"] == "train":
         command = [sys.executable, "-m", "mj_lab.scripts.train", *command[2:]] if args.resume is None else command
     args.work.mkdir(parents=True, exist_ok=False)
     args.publish.mkdir(parents=True, exist_ok=False)
     env = os.environ.copy()
-    if job.get("native_worktree"):
+    if job.get("native_worktree") or job.get("heading_runtime"):
         checkout = source / "third_party/mjlab"
         env["TITA_MJLAB_CHECKOUT"] = str(checkout)
         env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(ROOT), str(checkout / "src"), env.get("PYTHONPATH"))))
@@ -122,6 +159,7 @@ def run(args):
         replay_restored=meta.get("replay_saved", False) if args.resume is not None else None,
     )
     start = time.monotonic()
+    staging = args.work if pd500 and args.backend == "cluster" else None
     interrupted = False
     published = set()
     train_root = source if args.resume is not None and not job.get("native_worktree") else ROOT
@@ -141,12 +179,16 @@ def run(args):
                 meta = seal(path)
             except (ValueError, OSError, KeyError):
                 continue
-            archive(args.publish / f"model_{meta['step']}.tar.gz", path)
+            if args.link_local_checkpoints:
+                (args.publish / path.name).symlink_to(path.resolve(), target_is_directory=True)
+            else:
+                archive(args.publish / f"model_{meta['step']}.tar.gz", path, staging=staging)
             published.add(path)
 
     cwd = train_root
     log = args.work / "process.log"
-    with log.open("w") as stream:
+    show_training_progress = job["kind"] == "train" and pd500
+    with log.open("w") as stream, log.open() as progress:
         child = subprocess.Popen(command, cwd=cwd, env=env, stdout=stream, stderr=subprocess.STDOUT,
                                  start_new_session=True)
 
@@ -159,10 +201,18 @@ def run(args):
         for sig in (signal.SIGUSR1, signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, stop)
 
+        def publish_progress():
+            if show_training_progress:
+                for line in progress:
+                    if line.startswith("[TRAINING_SIM] mjlab step="):
+                        print(line.rstrip(), flush=True)
+
         try:
             while child.poll() is None:
                 time.sleep(2)
+                publish_progress()
                 publish_checkpoints()
+            publish_progress()
             publish_checkpoints()
         finally:
             if child.poll() is None:
@@ -172,7 +222,10 @@ def run(args):
     artifacts = [out]
     matches = set(re.findall(r"offline-run-\d+_\d+-([A-Za-z0-9]+)", log.read_text()))
     if job["kind"] == "train":
-        complete = (args.publish / f"model_{goal}.tar.gz.sha256").is_file()
+        if args.link_local_checkpoints:
+            complete = (args.publish / f"model_{goal}" / "ddt.json").is_file()
+        else:
+            complete = (args.publish / f"model_{goal}.tar.gz.sha256").is_file()
         paths = (source, ROOT)
         for tree in paths:
             for evidence in (tree / "docs/exp").glob("*/tita_mjlab_*_result.json"):
@@ -182,10 +235,11 @@ def run(args):
                         artifacts.extend((evidence.parent / "wandb").glob(f"offline-run-*-{run_id}"))
         # The B1 wrapper writes W&B/effective logs under ROOT; snapshots were sealed separately.
     else:
-        complete = (out / "manifest.json").is_file() and (out / "rollout.npz").is_file()
-        if complete:
-            info = json.loads((out / "manifest.json").read_text())
-            complete = info["checkpoint_sha256"] == record["parent_actor"]
+        directories = [out / suite for suite in job.get("output_suites", [""])]
+        complete = all((folder / "manifest.json").is_file()
+                       and (folder / "rollout.npz").is_file()
+                       and json.loads((folder / "manifest.json").read_text())["checkpoint_sha256"]
+                       == record["parent_actor"] for folder in directories)
     success = child.returncode == 0 and complete and not interrupted
     record.update(returncode=child.returncode, interrupted=interrupted, elapsed_seconds=time.monotonic()-start,
                   evidence_status="PASS" if success else "FAIL",
@@ -194,7 +248,7 @@ def run(args):
     summary = args.work / "run.json"
     summary.write_text(json.dumps(record, indent=2) + "\n")
     archive(args.publish / ("result.tar.gz" if success else "partial-result.tar.gz"),
-            summary, log, *artifacts, without_checkpoints=True)
+            summary, log, *artifacts, without_checkpoints=True, staging=staging)
     print(json.dumps(record, indent=2))
     return 0 if success else 1
 
@@ -208,6 +262,8 @@ if __name__ == "__main__":
     parser.add_argument("--backend", choices=("local", "cluster"), required=True)
     parser.add_argument("--input", type=Path)
     parser.add_argument("--resume", type=int)
+    parser.add_argument("--link-local-checkpoints", action="store_true",
+                        help="Publish links to sealed local PD500 checkpoints without duplicating replay files")
     args = parser.parse_args()
     args.work = args.work.resolve()
     args.publish = args.publish.resolve()

@@ -1,0 +1,83 @@
+{
+  "execution_domain": "VALIDATION_SIM",
+  "evidence_status": "NOT_TESTED",
+  "actor_sha256": "7b7e9bdfbe75d48b98e08d2516e913f2d6a2d9df828a64c59af45c6f158d6de3",
+  "rates_hz": [
+    2000,
+    4000
+  ],
+  "results": {
+    "sim1/edge": {
+      "pass_pair": true,
+      "safety_differences": [],
+      "paired_pd_intervals": 1680000,
+      "wheel_saturation_pct": [
+        [
+          5.907619047619048,
+          7.090595238095237
+        ],
+        [
+          5.610773809523809,
+          6.709583333333333
+        ]
+      ],
+      "wheel_difference_pp": [
+        0.29684523809523844,
+        0.38101190476190483
+      ],
+      "vx": {
+        "segments": 18,
+        "mae": [
+          0.04872260654054489,
+          0.048632520907287966
+        ],
+        "difference": 9.008563325692276e-05
+      },
+      "yaw": {
+        "segments": 18,
+        "mae": [
+          0.08433154359316468,
+          0.08401141773160799
+        ],
+        "difference": 0.00032012586155669154
+      }
+    },
+    "sim100/edge": {
+      "pass_pair": true,
+      "safety_differences": [],
+      "paired_pd_intervals": 1680000,
+      "wheel_saturation_pct": [
+        [
+          6.68220238095238,
+          8.138630952380952
+        ],
+        [
+          6.820416666666667,
+          8.27470238095238
+        ]
+      ],
+      "wheel_difference_pp": [
+        0.13821428571428596,
+        0.13607142857142845
+      ],
+      "vx": {
+        "segments": 18,
+        "mae": [
+          0.04850677797505373,
+          0.04948855344001504
+        ],
+        "difference": 0.0009817754649613097
+      },
+      "yaw": {
+        "segments": 18,
+        "mae": [
+          0.08318138431175168,
+          0.08316804390267335
+        ],
+        "difference": 1.3340409078327342e-05
+      }
+    }
+  },
+  "selected_hz": null,
+  "prior_rejection_sha256": null
+}

@@ -1,0 +1,26 @@
+{
+  "execution_domain": "TRAINING_SIM",
+  "evidence_status": "PASS",
+  "groups": {
+    "no_progress": {
+      "job_id": "1710932",
+      "actor_sha256": "421586c9628ce568870ef923e5ff28c8a5dce33905474d788c11cf5f98d9fb78",
+      "transitions_per_second": 26191.242011472816,
+      "max_rss_kib": 2781048,
+      "peak_cuda_device_used_bytes": 7108165632,
+      "estimated_minutes": 563.5937521022778,
+      "wall_minutes": 720
+    },
+    "progress": {
+      "job_id": "1710933",
+      "actor_sha256": "9dc5599cfa1645dc5f7d986646e721aa8aa95c343fb6a17d18a26467b57fea0d",
+      "transitions_per_second": 26664.463806677413,
+      "max_rss_kib": 2771288,
+      "peak_cuda_device_used_bytes": 7108165632,
+      "estimated_minutes": 536.0080597580928,
+      "wall_minutes": 690
+    }
+  },
+  "wall_minutes": 720,
+  "margin_capped": false
+}

@@ -215,11 +215,15 @@ class HistoryObservation:
         self.gain_positive = np.asarray(contract['action_gain_positive'], dtype=np.float32)
         self.gain_negative = np.asarray(contract['action_gain_negative'], dtype=np.float32)
         self.frames = np.empty((21, 33), dtype=np.float32)
-        self.angle_history = np.zeros((6, 2), dtype=np.float32)
+        self.hold = contract.get('schema') != 'tita_history_velocity_progress_v1'
+        if self.hold:
+            self.angle_history = np.zeros((6, 2), dtype=np.float32)
         self.reset()
 
     def reset(self):
         self.tick = 0
+        if not self.hold:
+            return
         self.mode = self.neutral_ticks = self.dwell = 0
         self.unwrapped = np.zeros(2, dtype=np.float32)
         self.stop_error = np.zeros(2, dtype=np.float32)
@@ -242,10 +246,15 @@ class HistoryObservation:
             raise ValueError('non-finite history observation')
         tick = self.tick
         self.frames[tick % 21] = frame.clip(-10., 10.)
+        if tick == 0:
+            self.frames[:] = self.frames[0]
+        self.tick += 1
+        history = self.frames[(tick - np.asarray(HISTORY_LAGS)) % 21].reshape(-1)
+        if not self.hold:
+            return history
         wheel = position[[3, 7]] + position[[1, 5]] + position[[2, 6]] + np.arcsin(gravity[0].clip(-1, 1))
         neutral = (command[:2] == 0.).all()
         if tick == 0:
-            self.frames[:] = self.frames[0]
             self.mode = 2 if neutral else 0
         else:
             delta = (wheel - self.previous_angle + np.pi) % (2 * np.pi) - np.pi
@@ -262,8 +271,6 @@ class HistoryObservation:
                 self.stop_error.fill(0.)
                 self.mode = (2 if self.dwell >= 10 or self.neutral_ticks >= 75 else 1) if neutral else 0
         self.previous_angle = wheel
-        self.tick += 1
-        history = self.frames[(tick - np.asarray(HISTORY_LAGS)) % 21].reshape(-1)
         return np.concatenate((history, np.arcsinh(self.stop_error / .05))).clip(-10., 10.)
 
 

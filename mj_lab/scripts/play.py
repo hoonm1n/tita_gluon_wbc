@@ -12,7 +12,7 @@ import sys
 os.environ.setdefault("MUJOCO_GL", "egl")
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from mj_lab.flash_sac import TitaFlashSACEnv, runtime
+from mj_lab.flash_sac import TitaFlashSACEnv, make_native_env, runtime
 from mj_lab.robots.tita.common.robot_cfg import REPO_ROOT
 
 
@@ -45,7 +45,6 @@ def main():
     print(f"[DESKTOP_DRY_RUN] Checkpoint registered: {registered['sim2sim']}")
     runtime.setup_imports(False)
     import torch
-    from mjlab.envs import ManagerBasedRlEnv
     from flash_rl.agents.flashSAC.agent import FlashSACConfig
     from play import draw_velocity_overlay
 
@@ -91,7 +90,7 @@ def main():
     evidence.mkdir(parents=True, exist_ok=True)
     result_path = args.video_result or evidence / datetime.now().strftime("tita_mjlab_play_%H%M%S_%f.json")
     try:
-        raw = ManagerBasedRlEnv(cfg, device=args.device, render_mode="rgb_array" if args.video else None)
+        raw = make_native_env(cfg, device=args.device, render_mode="rgb_array" if args.video else None)
         env = TitaFlashSACEnv(raw, **runtime.action_mapping_kwargs(metadata))
         runtime.check_dimensions(env, metadata)
         learner = replace(FlashSACConfig(**metadata["agent"]), device_type=args.device, buffer_device_type="cpu",

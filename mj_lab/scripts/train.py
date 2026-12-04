@@ -9,15 +9,21 @@ import math
 from pathlib import Path
 import pickle
 import random
+import resource
 import signal
 import time
+from uuid import uuid4
 
-from mj_lab.flash_sac import TitaFlashSACEnv, runtime
+from mj_lab.flash_sac import TitaFlashSACEnv, make_native_env, runtime
 from mj_lab.checkpoint import save_checkpoint
 from mj_lab.robots.tita.common.robot_cfg import REPO_ROOT
 from mj_lab.robots.tita.flat_env_cfg import TitaFlatEnvCfg
 from mj_lab.robots.tita.roll_pitch_height.flat_env_roll_pitch_height_cfg import TitaFlatRollPitchHeightEnvCfg
 from mj_lab.robots.tita.roll_pitch_height.history_env import TitaHistoryEnvCfg, TitaHistoryEstimatorEnvCfg
+from mj_lab.robots.tita.roll_pitch_height.history_velocity_progress_env import (
+    SCHEMA as VELOCITY_PROGRESS_SCHEMA, TASK as VELOCITY_PROGRESS_TASK, TitaHistoryVelocityProgressEnvCfg,
+)
+from mj_lab.robots.tita.roll_pitch_height import history_pd500_env as pd500
 from mj_lab.robots.tita.sit_stand.sit_stand_env_cfg import TitaSitStandEnvCfg
 from mj_lab.robots.tita.sit_stand.height_only_env_cfg import TitaHeightOnlyEnvCfg
 from mj_lab.robots.tita.walk.walk_env_cfg import TitaWalkEnvCfg
@@ -43,7 +49,20 @@ def main():
                         help='Warm-start the flat pose task with control, command mix, precise reward, or both')
     parser.add_argument("--recovery-every", type=int, default=25000,
                         help="Save full replay and RNG at this interval for history tasks")
+    parser.add_argument("--experiment-lineage", help="New velocity-progress run identity, reused on recovery")
+    parser.add_argument("--physics-hz", type=int, choices=pd500.PHYSICS_HZ)
+    parser.add_argument("--reward-group", choices=("progress", "no_progress"))
     args = parser.parse_args()
+    pd500_task = args.task == pd500.TASK
+    if pd500_task and not args.resume and (not args.physics_hz or not args.reward_group):
+        parser.error("Scratch PD500 requires --physics-hz and --reward-group")
+    if not pd500_task and (args.physics_hz or args.reward_group):
+        parser.error("--physics-hz and --reward-group are specific to the PD500 task")
+    if pd500_task and args.steps > pd500.MAIN_STEPS:
+        parser.error("PD500 experiment ends at 200000 steps")
+    progress_task = args.task in (VELOCITY_PROGRESS_TASK, pd500.TASK)
+    if progress_task and not args.experiment_lineage:
+        parser.error("This task requires --experiment-lineage for checkpoint recovery")
     if args.speed_ablation and (args.task != 'flat_roll_pitch_height' or not args.warm_start):
         parser.error('--speed-ablation requires --task flat_roll_pitch_height and --warm_start')
     tasks = {"flat": TitaFlatEnvCfg, "flat_roll_pitch_height": TitaFlatRollPitchHeightEnvCfg,
@@ -55,7 +74,9 @@ def main():
              "stand_one_leg_anchor_left": TitaStandOneLegAnchorEnvCfg,
              "stand_one_leg_anchor_right": TitaStandOneLegRightAnchorEnvCfg,
              "support_command": TitaSupportCommandEnvCfg, "support_velocity": TitaSupportVelocityEnvCfg,
-             "flat_history": TitaHistoryEnvCfg, "flat_history_estimator": TitaHistoryEstimatorEnvCfg}
+             "flat_history": TitaHistoryEnvCfg, "flat_history_estimator": TitaHistoryEstimatorEnvCfg,
+             VELOCITY_PROGRESS_TASK: TitaHistoryVelocityProgressEnvCfg,
+             pd500.TASK: pd500.HistoryPd500EnvCfg}
     if args.task not in tasks:
         parser.error("--task must be " + ", ".join(tasks))
     if not args.headless:
@@ -71,13 +92,14 @@ def main():
     runtime.setup_imports(args.compile)
     import numpy as np
     import torch
-    from mjlab.envs import ManagerBasedRlEnv
     from flash_rl.agents.flashSAC.agent import FlashSACConfig
     from video_logging import CheckpointVideoLogger
 
     source, metadata = runtime.read_checkpoint(args.resume or args.warm_start) if args.resume or args.warm_start else (None, None)
     if args.resume and (metadata.get("backend") != "mjlab" or metadata["task"] != args.task):
         parser.error("--resume requires a mjlab checkpoint of the selected task; use --warm_start for compatible weights")
+    if pd500_task and not float(args.updates_per_step).is_integer():
+        parser.error("PD500 requires a whole number of learner updates per vector step")
     if args.resume and history_task:
         if (not metadata.get("replay_saved") or not (source / "recovery.pt").is_file()
                 or runtime.sha256(source / "recovery.pt") != metadata.get("recovery_sha256")):
@@ -86,6 +108,17 @@ def main():
         if (args.seed, args.buffer_size, args.min_buffer, args.batch_size) != (
                 saved["seed"], saved["buffer_max_length"], saved["buffer_min_length"], saved["sample_batch_size"]):
             parser.error("Resume requires the saved seed and replay settings")
+        if pd500_task and (args.n_step != saved["n_step"]
+                or pd500.expected_updates(pd500.MAIN_STEPS, args.num_envs, args.min_buffer,
+                                          args.n_step, int(args.updates_per_step))
+                != saved.get("learning_rate_update_budget")):
+            parser.error("PD500 recovery requires the saved batch, timestep and learner update budget")
+    if progress_task and args.resume:
+        if (metadata.get("observation_schema") != VELOCITY_PROGRESS_SCHEMA
+                or metadata.get("experiment_lineage") != args.experiment_lineage
+                or not metadata.get("experiment_run_id")
+                or runtime.sha256(source / "replay_buffer.pt") != metadata.get("replay_sha256")):
+            parser.error("Expected a recovery checkpoint of the same experiment lineage")
     start_step = metadata["step"] if args.resume else 0
     if args.steps <= start_step:
         parser.error("--steps must exceed the checkpoint step")
@@ -103,6 +136,11 @@ def main():
         with (source / "env.pkl").open("rb") as stream:
             cfg = pickle.load(stream)
         cfg.scene.num_envs = args.num_envs
+        if pd500_task and ((args.physics_hz and args.physics_hz != round(1 / cfg.sim.mujoco.timestep))
+                           or (args.reward_group and args.reward_group != cfg.reward_group)):
+            parser.error("Recovery must keep the saved physics and reward group")
+    elif pd500_task:
+        cfg = pd500.HistoryPd500EnvCfg(args.num_envs, physics_hz=args.physics_hz, reward=args.reward_group)
     else:
         cfg = tasks[args.task](args.num_envs)
         if args.standing_height_only:
@@ -111,6 +149,12 @@ def main():
         cfg.commands["base_velocity"].speed_tracking_mix = True
     if args.speed_ablation in ('C', 'D'):
         cfg.rewards["track_lin_vel_xy_exp_3"].weight = 1.0
+    if progress_task:
+        if args.resume and (cfg.experiment_lineage != args.experiment_lineage
+                            or cfg.experiment_run_id != metadata["experiment_run_id"]):
+            parser.error("Recovery config and metadata lineage differ")
+        cfg.experiment_lineage = args.experiment_lineage
+        cfg.experiment_run_id = metadata["experiment_run_id"] if args.resume else uuid4().hex
     cfg.seed = args.seed
     # Old sit_stand checkpoints lack this schedule and retain their saved MDP.
     curriculum = cfg.set_training_step if "curriculum_transition_step" in vars(cfg) else None
@@ -122,7 +166,7 @@ def main():
     status, detail = "BLOCKED", "Initialization incomplete"
     run = videos = writer = env = None
     try:
-        raw = ManagerBasedRlEnv(cfg, device=args.device)
+        raw = make_native_env(cfg, device=args.device)
         resources.callback(raw.close)
         action_mapping = runtime.action_mapping_kwargs(metadata) if metadata else {}
         # A new task may deliberately widen targets when loading source weights.
@@ -139,6 +183,10 @@ def main():
             learner_cfg = replace(learner_cfg, actor_arch=getattr(cfg, "history_actor_arch", cfg.history_schema),
                                   actor_hidden_dim=256, critic_hidden_dim=384,
                                   state_estimation_weight=getattr(cfg, "state_estimation_weight", 0.))
+        if pd500_task:
+            budget = pd500.expected_updates(pd500.MAIN_STEPS, args.num_envs, args.min_buffer,
+                                            args.n_step, int(args.updates_per_step))
+            learner_cfg = replace(learner_cfg, learning_rate_update_budget=budget)
         if args.resume:
             learner_cfg = replace(FlashSACConfig(**metadata["agent"]),
                 device_type=args.device, buffer_device_type=args.buffer_device,
@@ -195,6 +243,7 @@ def main():
         episode_returns, episode_lengths = deque(maxlen=100), deque(maxlen=100)
         budget = state["budget"] if args.resume and env.history is not None else 0.0
         latest, started = {}, time.perf_counter()
+        first_update_step = (args.min_buffer + env.num_envs - 1) // env.num_envs + args.n_step - 1
         status = "SUSPICIOUS"
         for step in range(start_step + 1, args.steps + 1):
             if curriculum and curriculum(step, raw):
@@ -216,7 +265,7 @@ def main():
                 runtime.write_json(evidence / f"{run_id}_curriculum_{step}.json", change)
                 print(f"[TRAINING_SIM] Curriculum: {json.dumps(change)}", flush=True)
             actions = (agent.sample_actions(step, {"next_observation": obs}, training=True)
-                       if metadata or updates or agent.can_start_training() else torch.rand(env.num_envs, 8, device=env.device) * 2 - 1)
+                       if metadata or updates or agent.can_start_training() else torch.rand(env.num_envs, env.action_dim, device=env.device) * 2 - 1)
             actions = torch.as_tensor(actions, device=env.device).clamp(-1, 1)
             next_obs, replay_next, reward, terminated, truncated, info = env.step(actions)
             agent.process_transition({"observation": obs, "action": actions, "next_observation": replay_next,
@@ -237,11 +286,29 @@ def main():
                         raise RuntimeError("Non-finite FlashSAC learning metrics")
                     updates += 1
                     budget -= 1
-            if step % args.log_every == 0 or step == args.steps:
+            if step % args.log_every == 0 or step == args.steps or (pd500_task and step == first_update_step):
                 metrics = {"execution_domain": "TRAINING_SIM", "step": step, "updates": updates,
                            "reward_mean": reward.mean().item(), "terminated_count": int(terminated.sum()),
                            "truncated_count": int(truncated.sum()),
                            "transitions_per_second": (step - start_step) * env.num_envs / (time.perf_counter() - started), **latest}
+                if progress_task:
+                    metrics.update(raw.progress_metrics(agent.reward_normalizer))
+                if pd500_task:
+                    device_used = 0
+                    if env.device.type == "cuda":
+                        free_bytes, total_bytes = torch.cuda.mem_get_info(env.device)
+                        device_used = total_bytes - free_bytes
+                    metrics.update(
+                        transitions=step * env.num_envs,
+                        cuda_device_used_bytes=device_used,
+                        replay_size=len(agent._replay_buffer),
+                        actor_lr=agent._actor.optimizer.param_groups[0]["lr"],
+                        critic_lr=agent._critic.optimizer.param_groups[0]["lr"],
+                        temperature_lr=agent._temperature.optimizer.param_groups[0]["lr"],
+                        cuda_peak_bytes=torch.cuda.max_memory_allocated(env.device) if env.device.type == "cuda" else 0,
+                        cuda_peak_reserved_bytes=torch.cuda.max_memory_reserved(env.device) if env.device.type == "cuda" else 0,
+                        max_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                    )
                 if curriculum:
                     metrics.update(curriculum_stage=cfg.curriculum_stage,
                                    curriculum_contact_termination=int(cfg.curriculum_stage == 1),
@@ -281,6 +348,11 @@ def main():
         if last_saved != step:
             checkpoint, meta = save_checkpoint(env, agent, cfg, output, args.task, step)
             checkpoint_hash = meta["actor_sha256"]
+        if pd500_task and not interrupted:
+            expected = pd500.expected_updates(step, env.num_envs, args.min_buffer, args.n_step,
+                                              int(args.updates_per_step))
+            if updates != expected or agent._update_step != expected:
+                raise RuntimeError(f"PD500 learner budget differs: expected {expected}, got {updates}")
         status = "PASS" if updates and not interrupted else "SUSPICIOUS"
         detail = f"Completed {step - start_step} vector steps and {updates} finite learner updates; locomotion quality not evaluated."
     except BaseException as error:

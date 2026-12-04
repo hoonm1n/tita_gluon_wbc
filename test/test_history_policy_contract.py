@@ -5,6 +5,7 @@ import subprocess
 from unittest.mock import patch
 
 import numpy as np
+import pytest
 import torch
 
 from mj_lab.flash_sac import TitaFlashSACEnv, runtime
@@ -12,7 +13,8 @@ from mj_lab.robots.tita.roll_pitch_height.history_env import TitaHistoryEnvCfg
 from sim2sim_ros2_jazzy.adapter import HistoryObservation, ObsState
 
 
-def test_python_cpp_history_parity(tmp_path):
+@pytest.mark.parametrize("hold", [True, False])
+def test_python_cpp_history_parity(tmp_path, hold):
     root = Path(__file__).resolve().parents[1]
     output = tmp_path / "history"
     subprocess.run(["g++", "-std=c++17", "-O2", "-I",
@@ -20,7 +22,8 @@ def test_python_cpp_history_parity(tmp_path):
                     str(root / "test/history_observation_fixture.cpp"), "-o", str(output)], check=True)
     q0 = np.float32([0., .8, -1.5, 0.] * 2)
     gain = np.float32([2.8, 2., 2.8, 6.] * 2)
-    builder = HistoryObservation(dict(action_gain_positive=gain, action_gain_negative=gain),
+    builder = HistoryObservation(dict(schema="tita_history_v1" if hold else "tita_history_velocity_progress_v1",
+                                     action_gain_positive=gain, action_gain_negative=gain),
                                  q0, np.zeros(8, dtype=np.float32))
     trace, expected = [], []
     rng = np.random.default_rng(42)
@@ -41,11 +44,13 @@ def test_python_cpp_history_parity(tmp_path):
         obs_state = ObsState(q, dq, quat, gyro, command, previous, pose_command=pose)
         expected.append(builder.build(obs_state, 0., .335))
         trace.append(" ".join(map(str, [int(reset), *q, *dq, *quat, *gyro, *command, *previous, *pose])))
-    result = subprocess.run([str(output)], input="\n".join(trace), text=True, stdout=subprocess.PIPE, check=True)
-    actual = np.fromstring(result.stdout, sep=" ").reshape(-1, 299)
+    args = [str(output)] if hold else [str(output), "--velocity-progress"]
+    result = subprocess.run(args, input="\n".join(trace), text=True, stdout=subprocess.PIPE, check=True)
+    actual = np.fromstring(result.stdout, sep=" ").reshape(-1, 299 if hold else 297)
     np.testing.assert_allclose(actual, expected, atol=1e-5, rtol=1e-6)
-    assert np.max(np.abs(actual[110:178, 297])) > 1e-3
-    assert actual[178, 297] == 0.
+    if hold:
+        assert np.max(np.abs(actual[110:178, 297])) > 1e-3
+        assert actual[178, 297] == 0.
 
 
 def test_native_terminal_and_partial_reset():
